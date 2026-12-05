@@ -1,3 +1,6 @@
+import { ClipboardCheck, Wallet } from 'lucide-react'
+import { Status } from './Presentation.jsx'
+import { MetricStrip } from './WorkspaceVisuals.jsx'
 import { safeAttachmentName } from '../../shared/attachmentName.mjs'
 import React, { useCallback, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -79,21 +82,28 @@ export function DocumentationPanel({ quote, canStart, canApprove, onStarted }) {
   const docs = data.documentation
   const checklist = docs.checklist || []
   const outstanding = data.outstandingMandatory.length
+  const mandatoryChecklist = checklist.filter(item => item.required)
+  const verifiedChecklist = mandatoryChecklist.filter(item => item.status === 'Verified').length
   const selected = itemId || checklist[0]?._id
-  const money = amount => new Intl.NumberFormat('en-AE', { style: 'currency', currency: data.currency }).format(amount / 100)
+  const money = amount => new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: data.currency }).format(amount / 100)
   const balanceVerified = Boolean(docs.balanceVerifiedAt && docs.balancePaidMinor === data.remainingMinor)
-  return <section aria-label="Documentation">
+  return <section className="module-panel documentation-panel" aria-label="Documentation">
     <h3>Documentation</h3>
     {syncControl}
-    <p>{outstanding} mandatory documents outstanding · {docs.finalApprovedAt && data.ready ? 'Final approval recorded' : 'Final approval pending'}</p>
-    <p>Remaining sale balance · {money(balanceVerified ? 0 : data.remainingMinor)}</p>
+    <MetricStrip label="Documentation summary" items={[
+      ['Mandatory checklist items verified', `${verifiedChecklist} of ${mandatoryChecklist.length}`, ClipboardCheck],
+      ['Remaining sale balance', money(balanceVerified ? 0 : data.remainingMinor), Wallet]
+    ]} />
+    {mandatoryChecklist.length > 0 && <progress className="documentation-progress" aria-label="Verified mandatory checklist items"
+      value={verifiedChecklist} max={mandatoryChecklist.length} />}
+    <p className="documentation-approval">{outstanding} mandatory documents outstanding · {docs.finalApprovedAt && data.ready ? 'Final approval recorded' : 'Final approval pending'}</p>
     {balanceVerified && <p>Balance verified · {docs.balanceReference}</p>}
     {!checklist.length && <p>No documents are configured for this reservation.</p>}
     {checklist.map(item => <article className="inbox-message" key={item._id}>
-      <p><strong>{item.name}</strong> · {item.required ? 'Mandatory' : 'Optional'} · {item.status}</p>
+      <div className="workspace-detail-head document-item-head"><div><strong>{item.name}</strong><p>{item.required ? 'Mandatory' : 'Optional'}</p></div><Status>{item.status}</Status></div>
       {item.notes && <p>{item.notes}</p>}
       {data.files.filter(file => file.itemId === item._id).map(file => <div key={file._id}>
-        <button type="button" className="secondary" onClick={() => download(file)}>Download {file.name}</button>
+        <button type="button" className="secondary attachment-action" onClick={() => download(file)}>Download {file.name}</button>
         {data.active && file.messageId && <AttachmentMapping file={file} checklist={checklist} busy={busy} current={item._id}
           onLink={target => change('patch', '/files/' + file._id + '/mapping', { approved: true, itemId: target }, 'Reassign this attachment for manual review?')}
           onUnlink={() => change('patch', '/files/' + file._id + '/mapping', { approved: true, itemId: null }, 'Unlink this attachment and keep the original file?')} />}

@@ -23,7 +23,7 @@ function Cleanup() {
     } catch (error) { setFailure(errorMessage(error)) }
     finally { setBusy(false) }
   }
-  return <section className="card">
+  return <section className="card module-panel">
     <h2>Review older imports</h2>
     <p className="muted">Preview potentially irrelevant Gmail conversations before archiving their CRM copies. Existing leads are preserved.</p>
     {loading && <p role="status">Checking older imports…</p>}
@@ -76,7 +76,7 @@ export default function GmailSettings() {
   return <>
     {loading && <p role="status">Loading synchronization settings…</p>}
     {(error || failure) && <p role="alert" className="error">{error || failure}</p>}
-    {settings && <form className="card" onSubmit={save}>
+    {settings && <form className="card workspace-form gmail-preferences" onSubmit={save}>
       <h2>Gmail synchronization</h2>
       <div className="form-grid">
         <label>Gmail label<input name="label" maxLength={80} defaultValue={settings.label} placeholder="CRM" /></label>

@@ -1,10 +1,15 @@
+import { EmptyPanel, MetricStrip } from './WorkspaceVisuals.jsx'
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { ArrowUpRight, Building2, CalendarDays, CheckCircle2, CircleDollarSign, ClipboardCheck, KeyRound, Target, Users } from 'lucide-react'
 import { useForm } from 'react-hook-form'
+import LeadForm from './LeadForm.jsx'
+import { Avatar, Status } from './Presentation.jsx'
 import { api, errorMessage } from './api'
 import { useGmailUpdates } from './useGmailUpdates'
 
 const LeadSourceChart = lazy(() => import('./LeadSourceChart.jsx'))
+const InventoryRing = lazy(() => import('./LeadSourceChart.jsx').then(module => ({ default: module.InventoryRing })))
 
 const money = (value, currency) => value == null ? '—' : new Intl.NumberFormat('en-AE', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value)
 const statuses = ['New', 'Assigned', 'Contacted', 'In Progress', 'Qualified', 'Unqualified', 'Follow-up Required', 'Lost']
@@ -31,58 +36,77 @@ export function Dashboard({ user, icon: Icon }) {
   useGmailUpdates(invalidate)
   const { response, loading, error } = useRecords('/dashboard', revision)
   const data = response?.data
+  const bookedMoney = (value, currency) => new Intl.NumberFormat('en-AE', {
+    style: 'currency', currencyDisplay: 'code', currency: currency || user.organization.currency
+  }).format(value)
+  const revenue = kind => data?.revenueBreakdown?.filter(row => row._id.revenueType === kind)
+    .map(row => bookedMoney(row.bookedTotalMinor / 100, row._id.currency)).join(' · ')
   const count = status => data.leads.filter(row => !status || row._id.status === status).reduce((sum, row) => sum + row.count, 0)
   const sources = data?.leads.reduce((groups, row) => {
     const source = row._id.source || 'Unknown'
     groups[source] = (groups[source] || 0) + row.count
     return groups
   }, {})
-  return <>
-    <div className="heading"><div><h1>Sales overview</h1><p>{user.organization.name} workspace</p></div><Link className="primary" to="/leads">View leads</Link></div>
+  return <div className="dashboard overview-workspace">
+    <div className="heading dashboard-heading">
+      <div><h1>Sales overview</h1><p>Welcome, {user.name} · {user.organization.name} workspace</p></div>
+      <Link className="primary" to="/leads">View leads <ArrowUpRight aria-hidden="true" size={16} /></Link>
+    </div>
     {loading && <p role="status">Loading dashboard…</p>}{error && <p role="alert" className="error">{error}</p>}
-    {data && <>
-      <div className="metrics">{[
-        ['Total leads', count()], ['Qualified leads', count('Qualified')], ['Converted leads', count('Converted')],
-        ['Open pipeline', money(data.leads.reduce((sum, row) => sum + row.pipeline, 0), user.organization.currency)],
-        ['Closed sales', data.bookedSales.reduce((sum, row) => sum + row.count, 0)],
-        ['Booked revenue', data.bookedSales.length
-          ? data.bookedSales.map(row => money(row.bookedTotalMinor / 100, row._id)).join(' · ')
-          : money(0, user.organization.currency)],
-        ['Upcoming appointments', data.upcomingAppointments], ['Opportunities in reservation', data.inReservation]
-      ].map(([label, value]) => <section className="card metric" key={label}><Icon size={19} /><p>{label}</p><strong>{value}</strong></section>)}</div>
-      <div className="panels"><section className="card"><h2>Lead sources</h2>
+    {data && <div className="dashboard-board dashboard-workspace">
+      <div className="dashboard-stack finance-stack">
+        <DashboardStat label="Open pipeline" icon={Icon} treatment="finance-card pipeline-stat"
+          value={money(data.leads.reduce((sum, row) => sum + row.pipeline, 0), user.organization.currency)} />
+        <section className="card dashboard-summary" aria-label="Lead totals">
+          <DashboardStat label="Total leads" icon={Users} value={count()} />
+          <DashboardStat label="Qualified leads" icon={Target} value={count('Qualified')} />
+          <DashboardStat label="Converted leads" icon={ClipboardCheck} value={count('Converted')} />
+        </section>
+      </div>
+      <section className="card source-panel overview-chart">
+        <div className="dashboard-panel-title"><Users className="dashboard-panel-icon" size={18} aria-hidden="true" />
+          <div><h2>Lead sources</h2><p className="muted">Lead count by channel</p></div>
+        </div>
         {Object.keys(sources).length ? <Suspense fallback={<p role="status">Loading chart…</p>}>
           <LeadSourceChart sources={sources} />
         </Suspense> : <p className="muted">Lead sources appear after a lead is created.</p>}
-      </section><section className="card"><h2>Inventory</h2>{data.inventory.length ? data.inventory.map(row => <div className="summary-row" key={row._id}><span>{row._id}</span><strong>{row.count}</strong></div>) : <p className="muted">No inventory records.</p>}</section></div>
-      <section className="card"><h2>Recent leads</h2>{data.recent.length ? data.recent.map(lead => <div className="summary-row" key={lead._id}><span>{lead.name}</span><span className="pill">{lead.status}</span></div>) : <p className="muted">No leads to display.</p>}</section>
-    </>}
-  </>
+      </section>
+      <div className="dashboard-stack operations-stack">
+        <DashboardStat label="Actual booked revenue" icon={CircleDollarSign} treatment="finance-card revenue-stat"
+          value={revenue('Actual') || bookedMoney(0, user.organization.currency)} />
+        {['Demonstration', 'Unclassified'].map(kind => revenue(kind) &&
+          <DashboardStat key={kind} label={kind + ' booked revenue'} icon={CircleDollarSign} value={revenue(kind)} />)}
+        <section className="card dashboard-summary" aria-label="Sales activity totals">
+          <DashboardStat label="Closed sales" icon={CheckCircle2} value={data.bookedSales.reduce((sum, row) => sum + row.count, 0)} />
+          <DashboardStat label="Upcoming appointments" icon={CalendarDays} value={data.upcomingAppointments} />
+          <DashboardStat label="Opportunities in reservation" icon={KeyRound} value={data.inReservation} />
+        </section>
+      </div>
+      <section className="card recent-leads overview-recent">
+        <div className="dashboard-panel-title"><ClipboardCheck className="dashboard-panel-icon" size={18} aria-hidden="true" /><h2>Recent leads</h2></div>
+        {data.recent.length ? <div className="table-wrap"><table>
+          <thead><tr><th>Customer</th><th>Status</th></tr></thead>
+          <tbody>{data.recent.map(lead => <tr key={lead._id}>
+            <td><span className="customer-name"><Avatar name={lead.name} />{lead.name}</span></td>
+            <td><Status>{lead.status}</Status></td>
+          </tr>)}</tbody>
+        </table></div> : <p className="muted">No leads to display.</p>}
+      </section>
+      <section className="card inventory-panel overview-inventory">
+        <div className="dashboard-panel-title"><Building2 className="dashboard-panel-icon" size={18} aria-hidden="true" /><h2>Inventory</h2></div>
+        {data.inventory.length ? <Suspense fallback={<p role="status">Loading inventory chart…</p>}>
+          <InventoryRing rows={data.inventory} />
+        </Suspense> : <p className="muted">No inventory records.</p>}
+      </section>
+    </div>}
+  </div>
 }
 
-function LeadForm({ onDone }) {
-  const { register, handleSubmit, formState } = useForm()
-  const [error, setError] = useState('')
-  async function submit(values) {
-    setError('')
-    try {
-      await api.post('/leads', {
-        name: values.name, email: values.email || undefined, phone: values.phone || undefined,
-        budget: values.budget ? Number(values.budget) : undefined, requirements: values.requirements
-      })
-      onDone()
-    } catch (failure) { setError(errorMessage(failure)) }
-  }
-  return <form className="card lead-form" onSubmit={handleSubmit(submit)}>
-    <h2>New lead</h2><div className="form-grid">
-      <label>Name<input maxLength={120} required {...register('name')} /></label>
-      <label>Email<input type="email" {...register('email')} /></label>
-      <label>International phone<input type="tel" placeholder="+971…" {...register('phone')} /></label>
-      <label>Budget<input type="number" min="0" {...register('budget')} /></label>
-    </div><label>Requirements<textarea maxLength={2000} {...register('requirements')} /></label>
-    {error && <p role="alert" className="error">{error}</p>}
-    <button className="primary" disabled={formState.isSubmitting}>Save lead</button>
-  </form>
+function DashboardStat({ label, value, icon: Icon, treatment = '' }) {
+  return <section className={'card dashboard-stat ' + treatment}>
+    <Icon className="stat-icon" aria-hidden="true" size={19} />
+    <div><p>{label}</p><strong>{value}</strong></div>
+  </section>
 }
 
 function ProductForm({ product, industry, onDone }) {
@@ -208,21 +232,26 @@ export function Records({ kind, title, currency, inventoryAdmin, industry, canRe
     }} />}
     {canReviewLeads && <div><Link className="secondary" to="/leads/cleanup">Review irrelevant leads</Link></div>}
     {creating && <LeadForm onDone={() => { setCreating(false); setPage(1); setSearch(''); setQuery(''); setRevision(previous => previous + 1) }} />}
-    <section className="card">
-      <form className="search" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}>
+    {!isLead && response && <MetricStrip label="Inventory overview" items={[
+      ['Matching listings', response.total, Building2],
+      ['Available on this page', response.data.filter(row => row.status === 'Available').length, CheckCircle2]
+    ]} />}
+    <section className={isLead ? "card" : "card property-workspace"}>
+      <div className="records-toolbar"><form className="search" onSubmit={event => { event.preventDefault(); setPage(1); setSearch(query.trim()) }}>
         <input aria-label={`Search ${title}`} value={query} onChange={event => setQuery(event.target.value)} maxLength={100} placeholder={`Search ${title.toLowerCase()}`} />
         <button className="secondary">Search</button>
       </form>
+      {response && <span className="pill records-count">{response.total} records</span>}</div>
       {(error || writeError) && <p role="alert" className="error">{error || writeError}</p>}
       {loading && <p role="status">Loading records…</p>}
       {response && (response.data.length ? <>
-        <div className="table-wrap"><table><thead><tr><th>Name</th><th>{isLead ? 'Source' : 'Location'}</th><th>{isLead ? 'Budget' : 'Price'}</th><th>Status</th>{isLead && <th>Opportunities</th>}{(inventoryAdmin || canReserve) && <th>Actions</th>}</tr></thead>
-          <tbody>{response.data.map(row => <tr key={row._id}>
-            <td><strong>{isLead ? <Link to={'/leads/' + row._id}>{row.name}</Link> : row.title}</strong><small>{row.email ?? row.phone ?? row.reference}{row.fictional ? ' · Fictional listing' : ''}</small></td>
-            <td>{row.source ?? row.location}</td><td>{money(row.budget ?? row.price, currency)}{row.attributes?.purpose === 'Rent' && ' / year'}</td>
-            <td>{isLead && row.status !== 'Converted' ? <select aria-label={`Status for ${row.name}`} disabled={working} value={row.status} onChange={event => change(`/leads/${row._id}/status`, 'patch', { status: event.target.value })}>{statuses.map(status => <option key={status}>{status}</option>)}</select> : <span className="pill">{row.status}</span>}</td>
+        <div className={isLead ? "table-wrap" : "table-wrap property-grid"}><table role="table"><thead role="rowgroup"><tr role="row"><th>Name</th><th>{isLead ? 'Source' : 'Location'}</th><th>{isLead ? 'Budget' : 'Price'}</th><th>Status</th>{isLead && <th>Opportunities</th>}{(inventoryAdmin || canReserve) && <th>Actions</th>}</tr></thead>
+          <tbody role="rowgroup">{response.data.map(row => <tr role="row" key={row._id}>
+            <td role="cell"><div className="customer-cell">{isLead ? <Avatar name={row.name} /> : <span className="listing-icon" aria-hidden="true"><Building2 size={18} /></span>}<div><strong>{isLead ? <Link to={'/leads/' + row._id}>{row.name}</Link> : row.title}</strong><small>{row.email ?? row.phone ?? row.reference}{row.fictional ? ' · Fictional listing' : ''}</small></div></div></td>
+            <td role="cell" className="listing-location">{row.source ?? row.location}</td><td role="cell" className="listing-price">{money(row.budget ?? row.price, currency)}{row.attributes?.purpose === 'Rent' && ' / year'}</td>
+            <td role="cell" className="listing-status">{isLead && row.status !== 'Converted' ? <select aria-label={`Status for ${row.name}`} disabled={working} value={row.status} onChange={event => change(`/leads/${row._id}/status`, 'patch', { status: event.target.value })}>{statuses.map(status => <option key={status}>{status}</option>)}</select> : <Status>{row.status}</Status>}</td>
             {isLead && <td>{((row.opportunity?.stage ? 1 : 0) + (row.enquiries || []).filter(item => item.opportunity?.stage).length) || (row.status === 'Qualified' ? <button className="secondary" disabled={working} onClick={() => change(`/leads/${row._id}/convert`, 'post', { title: row.name, value: row.budget || 0 })}>Convert</button> : '—')}</td>}
-            {(inventoryAdmin || canReserve) && <td><div className="record-actions">
+            {(inventoryAdmin || canReserve) && <td role="cell" className="listing-actions"><div className="record-actions">
               {inventoryAdmin && <><button className="secondary" onClick={() => setProduct(row)}>Edit</button>
               <button className="secondary" disabled={working || row.status === 'Reserved'} onClick={() => {
                 if (window.confirm(`Archive ${row.title}?`)) change(`/products/${row._id}`, 'delete')
@@ -239,7 +268,7 @@ export function Records({ kind, title, currency, inventoryAdmin, industry, canRe
             </div></td>}
           </tr>)}</tbody></table></div>
         <div className="pagination"><span>{response.total} records · Page {page}</span><button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><button className="secondary" disabled={page * response.pageSize >= response.total} onClick={() => setPage(page + 1)}>Next</button></div>
-      </> : <><p className="muted">No matching records.</p>{page > 1 && <button className="secondary" onClick={() => setPage(page - 1)}>Previous</button>}</>)}
+      </> : <>{isLead ? <p className="muted">No matching records.</p> : <EmptyPanel icon={Building2}>No matching records.</EmptyPanel>}{page > 1 && <button className="secondary" onClick={() => setPage(page - 1)}>Previous</button>}</>)}
     </section>
   </>
 }

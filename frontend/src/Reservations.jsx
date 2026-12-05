@@ -28,7 +28,7 @@ export function ReservationSettings({ close }) {
     } catch (error) { setFailure(errorMessage(error)) }
     finally { setSaving(false) }
   }
-  return <section className="card">
+  return <section className="card module-panel">
     <h2>Reservation settings</h2>
     {response && <form onSubmit={save}>
       <label>Required documents, one per line<textarea name="documents" defaultValue={response.data.documents.join('\n')} /></label>
@@ -105,7 +105,7 @@ export function ReservationPanel({ quote, canApprove, gmailLive }) {
   if (!data) return <div><p>{error || 'Loading reservation…'}</p>{error && paymentMessageId &&
     <Link to={'/quotations?quotationId=' + quote._id}>Open reservation without payment review</Link>}</div>
   const { reservation: row, availability, active, timezone, paymentReview: review } = data
-  const money = value => new Intl.NumberFormat('en-AE', { style: 'currency', currency: row.currency }).format(value / 100)
+  const money = value => new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: row.currency }).format(value / 100)
   const expiry = row.expiresAt ? new Intl.DateTimeFormat('sv-SE', {
     dateStyle: 'short', timeStyle: 'short', timeZone: timezone
   }).format(new Date(row.expiresAt)).replace(' ', 'T') : ''
@@ -123,10 +123,10 @@ export function ReservationPanel({ quote, canApprove, gmailLive }) {
   ]
   const messageKind = messageKinds.includes(kind) ? kind : messageKinds[0]
   const hasDraft = messageKind === kind && body != null
-  return <section className="card">
+  return <section className="card reservation-workspace">
     <h3>Reservation</h3>
     <p>{data.saleClosed ? 'Completed sale' : row.status === 'Approved' && !active ? 'Hold no longer active' : row.status} · Property {availability}</p>
-    <p>Agreed amount {money(row.agreedAmountMinor)}{row.bookingMinor != null && ' · Booking amount ' + money(row.bookingMinor)}
+    <p className="reservation-financial">Agreed amount {money(row.agreedAmountMinor)}{row.bookingMinor != null && ' · Booking amount ' + money(row.bookingMinor)}
       {' · Payment ' + row.paymentStatus}{expiry && ' · Expires ' + expiry.replace('T', ' ') + ' (' + timezone + ')'}</p>
     {data.saleClosed && <details><summary>Booking payment and reservation documents</summary>
       <p>{row.paymentStatus}{row.paymentAmountMinor != null && ' · ' + money(row.paymentAmountMinor)}
@@ -192,7 +192,7 @@ export function ReservationPanel({ quote, canApprove, gmailLive }) {
       <button className="secondary" disabled={busy}>{paymentLocked ? 'Record documents' : 'Record payment and documents'}</button>
     </form>}
     <DocumentationPanel quote={quote} canStart={data.canStartDocumentation} canApprove={canApprove} onStarted={refresh} />
-    {active && messageKinds.length > 0 && <form onSubmit={event => { event.preventDefault(); communication(hasDraft) }}>
+    {active && messageKinds.length > 0 && <form className="card compose-card" onSubmit={event => { event.preventDefault(); communication(hasDraft) }}>
       <label>Reservation message<select value={messageKind} onChange={event => { setKind(event.target.value); setBody(null) }}>
         {messageKinds.map(value => <option key={value} value={value}>{value}</option>)}
       </select></label>

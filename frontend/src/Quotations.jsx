@@ -1,3 +1,6 @@
+import { FileCheck2, Files, Hourglass } from 'lucide-react'
+import { Avatar, Status } from './Presentation.jsx'
+import { EmptyPanel, MetricStrip } from './WorkspaceVisuals.jsx'
 import { useSearchParams } from 'react-router-dom'
 import React, { useCallback, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
@@ -186,7 +189,7 @@ function Draft({ submit, settings }) {
         .map(([label, value]) => <div className="summary-row" key={label}><span>{label}</span><strong>{amount(settings, value)}</strong></div>)}
     </section>
     <label>Introduction<textarea maxLength={500} value={introduction} onChange={event => setIntroduction(event.target.value)} /></label>
-    {context?.aiEnabled && <button type="button" className="secondary" disabled={assisting || !product} onClick={suggestIntroduction}>Suggest introduction with AI</button>}
+    {context?.aiEnabled && <button type="button" className="secondary generate-action" aria-busy={assisting} disabled={assisting || !product} onClick={suggestIntroduction}>Suggest introduction with AI</button>}
     <label>Payment terms<textarea name="paymentTerms" maxLength={1000} defaultValue={defaults.paymentTerms} /></label>
     <label>Terms and conditions<textarea name="terms" maxLength={2000} defaultValue={defaults.terms} /></label>
     {(actionError || error) && <p className="error" role="alert">{actionError || error}</p>}
@@ -194,7 +197,7 @@ function Draft({ submit, settings }) {
   </form>
 }
 
-const amount = (quote, minor) => new Intl.NumberFormat('en-AE', { style: 'currency', currency: quote.currency }).format(minor / 100)
+const amount = (quote, minor) => new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: quote.currency }).format(minor / 100)
 
 function RevisionEditor({ quote, timezone, configuredTax, submit }) {
   const [lines, setLines] = useState(() => quote.lines.map(line => ({
@@ -333,13 +336,15 @@ function QuoteDetail({ quote, close, gmailLive, timezone, openQuote, submit, can
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (failure) { setNotice(errorMessage(failure)) }
   }
-  return <section className="card print-quote">
+  return <section className="card print-quote module-panel quotation-detail">
     <div className="heading"><h2>Quotation</h2><div className="record-actions no-print">
       <button className="secondary" onClick={close}>Close details</button>
       <button className="primary" onClick={downloadPdf}>Download quotation PDF</button>
     </div></div>
-    <p>{quote.customerName} · {quote.productTitle}</p>
-    <p>{quote.displayStatus || quote.status} · Valid until {quoteTime(quote.validUntil, timezone)} ({timezone})</p>
+    <div className="workspace-detail-head"><Avatar name={quote.customerName} /><div>
+      <p><strong>{quote.customerName}</strong> · {quote.productTitle}</p>
+      <p>Valid until {quoteTime(quote.validUntil, timezone)} ({timezone})</p>
+    </div><Status>{quote.displayStatus || quote.status}</Status></div>
     {quote.introduction && <p>{quote.introduction}</p>}
     {details && <p className="muted">{details.filename.replace(/\.pdf$/, '')}</p>}
     <div className="record-actions">
@@ -363,7 +368,7 @@ function QuoteDetail({ quote, close, gmailLive, timezone, openQuote, submit, can
     {gmailLive && details && quote.status === 'Approved' && Date.parse(quote.validUntil) > Date.now() &&
       !details.history.length && !details.candidates.length && !details.conflict &&
       <button className="secondary" onClick={() => setCompose(!compose)}>Compose quotation email</button>}
-    {compose && details && <form onSubmit={event => {
+    {compose && details && <form className="card compose-card" onSubmit={event => {
       event.preventDefault()
       if (window.confirm('Send the approved quotation and its PDF to this customer?')) action('post', '/email', { introduction })
     }}>
@@ -377,7 +382,7 @@ function QuoteDetail({ quote, close, gmailLive, timezone, openQuote, submit, can
     </form>}
     {quote.saleCompleted && details && !details.history.some(row => row.eventId?.startsWith('sale-confirmation:')) && !saleDraft &&
       <button className="secondary" disabled={busy} onClick={prepareSale}>Prepare sale confirmation email</button>}
-    {saleDraft && <form onSubmit={sendSale}>
+    {saleDraft && <form className="card compose-card" onSubmit={sendSale}>
       <h3>Sale confirmation email</h3>
       <label>Introductory wording<textarea value={saleIntroduction} onChange={event => setSaleIntroduction(event.target.value)} maxLength={500} /></label>
       <pre className="quotation-email-preview">{saleDraft.replace('We are writing to confirm that your sale is complete.', text => saleIntroduction.trim() || text)}</pre>
@@ -469,15 +474,20 @@ export default function Quotations({ canApprove, canConfigure, timezone }) {
       openQuote={openQuote} close={() => openQuote(null)} />}
     {(error || settingsError || detailError || writeError) && <p role="alert" className="error">{error || settingsError || detailError || writeError}</p>}
     {loading && <p role="status">Loading quotations…</p>}
-    {response && <section className="card">
+    {response && <MetricStrip label="Quotation overview" items={[
+      ['Quotations', response.total, Files],
+      ['Pending approval on this page', response.data.filter(quote => quote.status === 'Pending approval').length, Hourglass],
+      ['Accepted on this page', response.data.filter(quote => quote.acceptance?.messageId).length, FileCheck2]
+    ]} />}
+    {response && <section className="card workspace-register quotation-register">
       {response.data.length ? <div className="table-wrap"><table>
         <thead><tr><th>Customer</th><th>Listing</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{response.data.map(quote => {
           const active = Date.parse(quote.validUntil) > Date.now()
           const path = `/quotations/${quote._id}/status`
           return <tr key={quote._id}>
-            <td>{quote.customerName}</td><td>{quote.productTitle}</td><td>{amount(quote, quote.amounts.total)}</td>
-            <td><span className="pill">{quote.acceptance?.messageId ? 'Accepted' : active ? quote.status : 'Expired'}</span></td>
+            <td><div className="customer-cell"><Avatar name={quote.customerName} /><strong>{quote.customerName}</strong></div></td><td>{quote.productTitle}</td><td className="workspace-money">{amount(quote, quote.amounts.total)}</td>
+            <td><Status>{quote.acceptance?.messageId ? 'Accepted' : active ? quote.status : 'Expired'}</Status></td>
             <td><div className="record-actions">
               <button className="secondary" onClick={() => openQuote(quote._id)}>View details</button>
               {active && quote.status === 'Draft' && <button className="secondary" disabled={working} onClick={() => submit('patch', path, { action: 'submit' })}>Submit</button>}
@@ -488,7 +498,7 @@ export default function Quotations({ canApprove, canConfigure, timezone }) {
             </div></td>
           </tr>
         })}</tbody>
-      </table></div> : <p className="muted">No quotations yet.</p>}
+      </table></div> : <EmptyPanel icon={Files}>No quotations yet.</EmptyPanel>}
       <div className="pagination"><span>{response.total} quotations · Page {response.page}</span>
         <button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
         <button className="secondary" disabled={page * response.pageSize >= response.total} onClick={() => setPage(page + 1)}>Next</button>

@@ -1,4 +1,7 @@
+import { Headset } from 'lucide-react'
+import { EmptyPanel } from './WorkspaceVisuals.jsx'
 import { safeAttachmentName } from '../../shared/attachmentName.mjs'
+import { Status } from './Presentation.jsx'
 import React, { useCallback, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
@@ -85,7 +88,7 @@ function TicketFields({ ticket, staff, canManage }) {
 function SupportSettings({ close, mutate, busy, revision }) {
   const { response, error } = useRecords('/support/settings', revision)
   const settings = response?.data
-  return <section className="card">
+  return <section className="card workspace-form">
     <h2>Support SLA settings</h2>
     <p>Deadline changes apply to new and reopened tickets. The clock runs in elapsed hours.</p>
     {error && <p role="alert">{error}</p>}
@@ -142,10 +145,11 @@ function TicketDetail({ id, revision, refresh, canManage, staff, mutate, busy })
       setPanel('')
     })
   }
-  return <section className="card">
+  return <section className="card module-panel support-detail">
     <Link to="/support">All support tickets</Link>
-    <h2>{ticket.reference} · {ticket.subject}</h2>
-    <p>{ticket.status} · {ticket.priority} · {ticket.category} · {ticket.source}</p>
+    <div className="workspace-detail-head"><span className="workspace-symbol"><Headset size={21} aria-hidden="true" /></span><div>
+      <h2>{ticket.reference} · {ticket.subject}</h2><p>{ticket.category} · {ticket.source}</p>
+    </div><div className="record-actions"><Status>{ticket.status}</Status><Status>{ticket.priority}</Status></div></div>
     <p>{ticket.description}</p>
     <p>{ticket.customerName}{customer?.email && ' · ' + customer.email}{customer?.phone && ' · ' + customer.phone}</p>
     {ticket.propertyName && <p>Linked property · {ticket.propertyName}</p>}
@@ -202,7 +206,9 @@ function TicketDetail({ id, revision, refresh, canManage, staff, mutate, busy })
       {suggestion && <section>
         <h3>Suggested next steps · {suggestion.provider}</h3>
         <p>{suggestion.intent} · {suggestion.category} · {suggestion.priority}</p>
-        <p>{suggestion.summary}</p><p>{suggestion.action}</p><p>{suggestion.response}</p>
+        <h4>Issue summary</h4><p>{suggestion.summary}</p>
+        <h4>Recommended actions</h4><p>{suggestion.action}</p>
+        <h4>Suggested customer response</h4><p>{suggestion.response}</p>
         {draft && <button className="secondary" onClick={() => setDraft({ ...draft, body: suggestion.response })}>Use suggested wording in draft</button>}
       </section>}
       <h3>Internal notes</h3>
@@ -226,7 +232,7 @@ function TicketDetail({ id, revision, refresh, canManage, staff, mutate, busy })
         const { data } = await api.get(endpoint + '/email', { params: { kind } })
         setDraft(data.data)
       }, false)}>Prepare support email</button>
-      {draft && <form onSubmit={event => {
+      {draft && <form className="card compose-card" onSubmit={event => {
         event.preventDefault()
         if (!window.confirm('Approve and send this email in the existing Gmail conversation?')) return
         mutate(async () => { await api.post(endpoint + '/email', { ...draft, kind, approved: true }, { timeout: 240000 }); setDraft(null) })
@@ -239,7 +245,7 @@ function TicketDetail({ id, revision, refresh, canManage, staff, mutate, busy })
     {incoming.map(mail => <article className="inbox-message" key={mail._id}>
       <strong>{mail.subject}</strong><p>{mail.sender} · {time(mail.occurredAt)}</p>
       <EmailBody body={mail.body} />
-      {mail.attachments?.map(file => <button key={file.key} className="secondary"
+      {mail.attachments?.map(file => <button key={file.key} className="secondary attachment-action"
         onClick={() => download('/incoming/' + mail._id + '/attachments/' + encodeURIComponent(file.key), file.name)}>{file.name}</button>)}
     </article>)}
     {outgoing.map(mail => <article className="inbox-message" key={mail._id}>
@@ -305,10 +311,11 @@ export default function Support({ canManage, canConfigure }) {
         <TicketFields {...{ staff, canManage }} />
         <button className="primary" disabled={busy}>Save ticket</button>
       </form>}
-      {report && <section className="card">
+      {report && <section className="card support-overview">
         <h2>Support dashboard</h2>
-        <div className="record-actions">{Object.entries(report.statuses).map(([name, count]) =>
-          <span key={name} className="pill">{name} · {count}</span>)}
+        <div className="support-status-grid">{Object.entries(report.statuses).map(([name, count]) =>
+          <div key={name}><Status>{name}</Status><strong>{count}</strong></div>)}</div>
+        <div className="record-actions support-queues">
           <button className="secondary" onClick={() => { setPage(1); setFilters({ queue: 'overdue' }) }}>Overdue · {report.overdue}</button>
           <button className="secondary" onClick={() => { setPage(1); setFilters({ queue: 'review' }) }}>Needs review · {report.review}</button>
         </div>
@@ -329,12 +336,12 @@ export default function Support({ canManage, canConfigure }) {
         <button type="reset" className="secondary" onClick={() => { setPage(1); setFilters({}) }}>Clear filters</button>
       </form>
       {loading && <p role="status">Loading support tickets…</p>}
-      {response && <section className="card">
-        {!response.data.length && <p className="muted">No support tickets match.</p>}
+      {response && <section className="card module-panel">
+        {!response.data.length && <EmptyPanel icon={Headset}>No support tickets match.</EmptyPanel>}
         {response.data.map(ticket => <article className="inbox-message" key={ticket._id}>
           <Link to={'/support?highlight=' + ticket._id}>{ticket.subject}</Link>
           <p>{ticket.reference} · {ticket.customerName}{ticket.propertyName && ' · ' + ticket.propertyName}</p>
-          <small>{ticket.reviewPending ? 'Needs review' : ticket.status} · {ticket.priority || 'Normal'} · {ticket.category || 'General'}</small>
+          <div className="record-actions"><Status>{ticket.reviewPending ? 'Needs review' : ticket.status}</Status><Status>{ticket.priority || 'Normal'}</Status><small>{ticket.category || 'General'}</small></div>
         </article>)}
         <div className="pagination"><span>{response.total} tickets · Page {response.page}</span>
           <button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>

@@ -1,3 +1,5 @@
+import { ChartNoAxesCombined, CalendarRange } from 'lucide-react'
+import { EmptyPanel, MetricStrip } from './WorkspaceVisuals.jsx'
 import React, { useState } from 'react'
 import { api, errorMessage } from './api'
 import { useRecords } from './pages'
@@ -30,7 +32,7 @@ export default function Reports() {
     <div className="heading"><div><h1>Activity report</h1><p>Review sales and historical activity by UTC date. Current support counts cover all dates.</p></div>
       <button className="primary" disabled={loading || !ready || exporting} onClick={download}>Download CSV</button>
     </div>
-    <form className="card search" onSubmit={event => {
+    <form className="card search report-filters" onSubmit={event => {
       event.preventDefault()
       setRange(Object.fromEntries(new FormData(event.currentTarget)))
     }}>
@@ -40,10 +42,14 @@ export default function Reports() {
     </form>
     {(error || exportError) && <p role="alert" className="error">{error || exportError}</p>}
     {loading && <p role="status">Loading activity report…</p>}
-    {response && <section className="card">
+    {response && <MetricStrip label="Report summary" items={[
+      ['Report rows', response.data.length, ChartNoAxesCombined],
+      ['Reporting period', response.from && response.through ? `${response.from} – ${response.through}` : `${range.from} – ${range.through}`, CalendarRange]
+    ]} />}
+    {response && <section className="card module-panel report-results">
       <p>Historical support activity counts ticket creation and recorded transitions. Each ticket appears once in the current snapshot.</p>
       <p>Demonstration and unclassified revenue are listed separately from actual booked revenue.</p>
-      {!response.data.length ? <p className="muted">No activity in this date range.</p> : <div className="table-wrap"><table>
+      {!response.data.length ? <EmptyPanel icon={ChartNoAxesCombined}>No activity in this date range.</EmptyPanel> : <div className="table-wrap"><table>
         <thead><tr><th>Category</th><th>Group</th><th>Count</th><th>Scope</th><th>Revenue type</th><th>Booked revenue</th></tr></thead>
         <tbody>{response.data.map(row => <tr key={[row.category, row.group, row.revenueType].join(':')}>
           <td>{row.category}</td><td>{row.group}</td><td>{row.count}</td>

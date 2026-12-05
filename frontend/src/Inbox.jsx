@@ -1,3 +1,5 @@
+import { Inbox as Tray } from 'lucide-react'
+import { EmptyPanel } from './WorkspaceVisuals.jsx'
 import { safeAttachmentName } from '../../shared/attachmentName.mjs'
 import React, { useCallback, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -21,7 +23,7 @@ function Pager({ response, move, noun }) {
 }
 
 const negotiationAmount = (currency, minor) => new Intl.NumberFormat('en-AE', {
-  style: 'currency', currency
+  style: 'currency', currencyDisplay: 'code', currency
 }).format(minor / 100)
 
 function NegotiationPanel({ message, reply }) {
@@ -137,14 +139,14 @@ function Conversation({ selected, revision, gmailLive, download, reply, canReply
   const visible = useRef(null)
   if (response) visible.current = response
   const conversation = response || visible.current
-  return <section className="card conversation-detail">
+  return <section className="card conversation-detail workspace-thread" aria-label="Conversation messages" tabIndex={0}>
     <div className="heading"><div><h2>{selected.subject || selected.leadId?.name || labelChannel(selected.channel)}</h2>
       <p>{selected.leadId?.name} {selected.leadId?.email || selected.leadId?.phone} · {selected.leadId?.status}</p></div>
       {selected.leadId && canReply && <button className="secondary" onClick={() => reply(selected)}>Reply</button>}
     </div>
-    {loading && <p role="status">Loading conversation…</p>}
+    {loading && <p role="status" className="loading-state">Loading conversation…</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    {conversation?.data.map(message => <article key={message._id} className="inbox-message">
+    {conversation?.data.map(message => <article key={message._id} className="inbox-message" data-direction={message.direction}>
       <strong>{message.sender || message.senderAddress || message.direction}</strong>
       <small>{message.recipients?.length ? 'To ' + message.recipients.join(', ') + ' · ' : ''}{message.cc?.length ? 'Cc ' + message.cc.join(', ') + ' · ' : ''}{date(message.occurredAt || message.createdAt)} · {message.direction}</small>
       {message.channel === 'Email' && message.direction === 'Inbound' ? <EmailBody body={message.body} /> : <p>{message.body}</p>}
@@ -161,7 +163,7 @@ function Conversation({ selected, revision, gmailLive, download, reply, canReply
         <GmailDeliveryActions message={message} refresh={refresh} />}
       {message.attachments?.length > 0 && <div className="record-actions">
         {message.attachments.map((file, index) => file.key == null ? <span key={index}>{file.name}</span>
-          : <button key={file.key} type="button" className="secondary" disabled={!gmailLive || file.size > 5 * 1024 * 1024}
+          : <button key={file.key} type="button" className="secondary attachment-action" disabled={!gmailLive || file.size > 5 * 1024 * 1024}
             onClick={() => download(message, file)}>Download {file.name}</button>)}
       </div>}
     </article>)}
@@ -367,7 +369,7 @@ export default function Inbox({ canSimulate }) {
     {channels.length > 0 && <div className="record-actions">{channels.map(provider => <span className="pill" key={provider.channel}>
       {provider.channel} · {provider.live ? provider.mode : provider.mode === 'mock' ? 'Mock' : 'Unavailable'}
     </span>)}</div>}
-    {mode && <form className="card" onSubmit={submit} onChange={() => setEventId('')}>
+    {mode && <form className="card compose-card" onSubmit={submit} onChange={() => setEventId('')}>
       <h2>{simulate ? 'Simulate incoming enquiry' : mode === 'compose' ? 'Compose email' : liveReply ? 'Send live reply' : 'Log mock reply'}</h2>
       {mode !== 'compose' && !replyTarget && <label>Channel<select aria-label="Channel" value={channel} onChange={event => setChannel(event.target.value)}>
         <option>WhatsApp</option><option>Email</option>{(simulate || !channels.some(provider => provider.channel === 'Call' && provider.live)) && <option>Call</option>}
@@ -388,13 +390,13 @@ export default function Inbox({ canSimulate }) {
       <button className="primary" disabled={saving || (!simulate && !leadId)}>{simulate ? 'Run simulation' : mode === 'compose' ? 'Send email' : liveReply ? 'Send reply' : 'Save mock reply'}</button>{' '}
       <button type="button" className="secondary" disabled={saving} onClick={() => open(null)}>Cancel</button>
     </form>}
-    <div className="record-actions" aria-label="Inbox folders">
+    <div className="record-actions inbox-folders workspace-inbox-folders" aria-label="Inbox folders">
       {tabs.filter(([value]) => value !== 'review' || (gmailLive && canSimulate)).map(([value, label]) =>
         <button key={value} className={tab === value ? 'primary' : 'secondary'} aria-pressed={tab === value} onClick={() => {
           setTab(value); setPage(1); setSelected(null)
         }}>{label}</button>)}
     </div>
-    {tab !== 'review' && <form className="record-actions" onSubmit={event => {
+    {tab !== 'review' && <form className="record-actions inbox-filters workspace-inbox-search" onSubmit={event => {
       event.preventDefault()
       setSearch(new FormData(event.currentTarget).get('search').trim())
       setPage(1); setSelected(null)
@@ -405,7 +407,7 @@ export default function Inbox({ canSimulate }) {
       </select>
       <button className="secondary">Search</button>
     </form>}
-    {loading && <p role="status">Loading inbox…</p>}
+    {loading && <p role="status" className="loading-state">Loading inbox…</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {response && (tab === 'review' ? <section className="card">
       {!response.data.length && <p className="muted">No Gmail enquiries need review.</p>}
@@ -420,8 +422,8 @@ export default function Inbox({ canSimulate }) {
       </article>)}
       <Pager response={response} move={setPage} noun="items" />
     </section> : <div className="conversation-layout">
-      <section className="card conversation-list" aria-label="Conversation list">
-        {!response.data.length && <p className="muted">No conversations found.</p>}
+      <section className="card conversation-list" aria-label="Conversation list" tabIndex={0}>
+        {!response.data.length && <EmptyPanel icon={Tray}>No conversations found.</EmptyPanel>}
         {response.data.map(item => <button className="conversation-entry" aria-pressed={selected?._id === item._id} key={item._id} onClick={() => choose(item)}>
           <span><strong>{item.subject || item.leadId?.name || labelChannel(item.channel)}</strong>{item.unread > 0 && <b className="pill">{item.unread} unread</b>}
             {tab === 'sent' && item.outgoing?.status && <b className="pill">{gmailDeliveryLabel(item.outgoing.status)}</b>}</span>

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
-import { Appointment, Notification } from '../models/index.js'
+import { Appointment, Notification, SupportTicket } from '../models/index.js'
 import { authenticate, authorize } from '../middleware/auth.js'
 
 export const notifications = Router()
@@ -18,7 +18,15 @@ notifications.get('/', async (req, res) => {
     }).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * pageSize).limit(pageSize),
     Notification.countDocuments(filter)
   ])
-  res.json({ data, total, page, pageSize })
+  const ids = data.map(entry => entry.supportTicketId).filter(Boolean)
+  const tickets = ids.length ? await SupportTicket.find({ ...req.tenant, _id: { $in: ids },
+    ...(req.user.role === 'salesperson' ? { createdBy: req.user._id } : {}) })
+    .select('customerName subject').lean() : []
+  const byId = new Map(tickets.map(ticket => [String(ticket._id), ticket]))
+  res.json({ data: data.map(entry => {
+    const ticket = byId.get(String(entry.supportTicketId))
+    return ticket ? { ...entry.toObject(), supportContext: { customerName: ticket.customerName, subject: ticket.subject } } : entry
+  }), total, page, pageSize })
 })
 notifications.patch('/:id/read', async (req, res) => {
   const id = z.string().regex(/^[a-f0-9]{24}$/i).parse(req.params.id)

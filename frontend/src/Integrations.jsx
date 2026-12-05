@@ -1,3 +1,5 @@
+import { Mail } from 'lucide-react'
+import { Status } from './Presentation.jsx'
 import React, { useCallback, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
@@ -48,20 +50,20 @@ export default function Integrations() {
 
   return <>
     <div className="heading"><div><h1>Integrations</h1><p>Manage connections for this organization.</p></div></div>
-    <section className="card">
-      <h2>Gmail</h2>
+    <section className="card module-panel integration-panel integration-overview">
+      <div className="workspace-detail-head"><span className="workspace-symbol"><Mail size={21} aria-hidden="true" /></span><h2>Gmail</h2></div>
       {loading && <p role="status">Checking connection…</p>}
       {(error || failure) && <p className="error" role="alert">{failure || error}</p>}
       {outcomes[result] && <p role={result === 'connected' ? 'status' : 'alert'}>{outcomes[result]}</p>}
       {gmail && <>
-        <p><b>{states[gmail.status]}</b>{gmail.email && <> · {gmail.email}</>}</p>
+        <div className="integration-account"><Status>{states[gmail.status]}</Status>{gmail.email && <strong>{gmail.email}</strong>}</div>
         <GmailSyncStatus automatic={gmail.automatic} />
         {!gmail.canConnect && <p className="muted">Enable live Gmail and configure Google OAuth on the backend to connect a mailbox.</p>}
         <div className="record-actions quote-fields">
           <button className="primary" disabled={!gmail.canConnect || working} onClick={() => change('connect')}>
             {['disconnected', 'environment'].includes(gmail.status) ? 'Connect Gmail' : 'Reconnect Gmail'}
           </button>
-          {gmail.status !== 'disconnected' && <button className="secondary" disabled={working} onClick={() => {
+          {gmail.status !== 'disconnected' && <button className="secondary danger-action" disabled={working} onClick={() => {
             if (window.confirm('Disconnect Gmail for this organization?')) change('disconnect')
           }}>Disconnect Gmail</button>}
         </div>

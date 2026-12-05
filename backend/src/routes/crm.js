@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { Appointment, Lead, Organization, Product, stages } from '../models/index.js'
 import { authenticate, authorize } from '../middleware/auth.js'
-import { bookedSalesByCurrency, leadDeals } from '../services/bookedSales.js'
+import { bookedSalesForReport, leadDeals } from '../services/bookedSales.js'
 import { selectAssignee } from '../services/assignment.js'
 import { expiredReservation } from '../services/reservations.js'
 import { pipelines, storedStages, terminalStages } from '../services/pipeline.js'
@@ -222,11 +222,11 @@ const pipelineValue = { $sum: { $map: {
 } } }
 
 crm.get('/dashboard', salesAccess, async (req, res) => {
-  const [leads, inventory, recent, bookedSales, inReservation, upcomingAppointments] = await Promise.all([
+  const [leads, inventory, recent, revenueBreakdown, inReservation, upcomingAppointments] = await Promise.all([
     Lead.aggregate([{ $match: leadScope(req) }, { $group: { _id: { status: '$status', source: '$source' }, count: { $sum: 1 }, pipeline: { $sum: pipelineValue } } }]),
     Product.aggregate([{ $match: productScope(req) }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
     Lead.find(leadScope(req)).sort({ createdAt: -1 }).limit(5).lean(),
-    bookedSalesByCurrency(leadScope(req)),
+    bookedSalesForReport(leadScope(req)),
     Lead.aggregate([
       { $match: leadScope(req) }, { $project: { deals: leadDeals } }, { $unwind: '$deals' },
       { $match: { 'deals.stage': 'Reservation' } }, { $count: 'count' }
@@ -236,5 +236,14 @@ crm.get('/dashboard', salesAccess, async (req, res) => {
       ...(req.user.role === 'salesperson' ? { employeeId: req.user._id } : {})
     })
   ])
-  res.json({ data: { leads, inventory, recent, bookedSales, upcomingAppointments, inReservation: inReservation[0]?.count ?? 0 } })
+  const byCurrency = new Map()
+  for (const line of revenueBreakdown) {
+    const currency = line._id.currency
+    const total = byCurrency.get(currency) || { _id: currency, count: 0, bookedTotalMinor: 0 }
+    total.count += line.count
+    total.bookedTotalMinor += line.bookedTotalMinor
+    byCurrency.set(currency, total)
+  }
+  res.json({ data: { leads, inventory, recent, bookedSales: [...byCurrency.values()], revenueBreakdown,
+    upcomingAppointments, inReservation: inReservation[0]?.count ?? 0 } })
 })

@@ -49,7 +49,7 @@ export default function LeadCleanup() {
         <div className="pagination">
           <button className="secondary" disabled={page === 1 || busy} onClick={() => { setSelected([]); setPage(page - 1) }}>Previous</button>
           <button className="secondary" disabled={page * response.pageSize >= response.total || busy} onClick={() => { setSelected([]); setPage(page + 1) }}>Next</button>
-          {!archived && <button className="primary" disabled={!selected.length || busy} onClick={() => change()}>Archive selected leads</button>}
+          {!archived && <button className="secondary danger-action" disabled={!selected.length || busy} onClick={() => change()}>Archive selected leads</button>}
         </div>
       </>}
     </section>

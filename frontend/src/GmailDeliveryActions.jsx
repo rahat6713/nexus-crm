@@ -43,8 +43,8 @@ export function GmailDeliveryActions({ message, refresh, allowRetry = true }) {
     } catch (error) { setResult(''); setFailure(errorMessage(error)) }
     finally { setBusy(false) }
   }
-  return <div>
-    <p>{gmailDeliveryLabel(status)}
+  return <div className="delivery-panel">
+    <p><span className="pill status-chip" data-status={status}>{gmailDeliveryLabel(status)}</span>
       {message.gmailFailure && <> · {message.gmailFailure}</>}</p>
     {unknown && canRecover && <button type="button" className="secondary" disabled={busy} onClick={() => recover('check')}>Check Gmail Sent</button>}
     {waiting && canRecover && allowRetry && <p role="status">Retry becomes available five minutes after the last send attempt.</p>}

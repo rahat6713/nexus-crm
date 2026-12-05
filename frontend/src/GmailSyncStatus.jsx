@@ -2,8 +2,8 @@ import React from 'react'
 
 export default function GmailSyncStatus({ automatic }) {
   if (!automatic || automatic.status === 'Inactive') return null
-  return <div aria-label="Automatic Gmail sync">
-    <p className="muted">Automatic Gmail sync · {automatic.status}{automatic.mode && ' · ' + automatic.mode}</p>
+  return <div className="card sync-panel" aria-label="Automatic Gmail sync">
+    <p className="muted">Automatic Gmail sync · <span className="pill status-chip" data-status={automatic.status}>{automatic.status}</span>{automatic.mode && ' · ' + automatic.mode}</p>
     <p className="muted">Last successful automatic sync · {automatic.lastSuccess ? new Date(automatic.lastSuccess).toLocaleString() : 'Pending'}</p>
     {automatic.nextAttemptAt && ['Retrying', 'Failed'].includes(automatic.status) &&
       <p className="muted">Next automatic attempt · {new Date(automatic.nextAttemptAt).toLocaleTimeString()}</p>}

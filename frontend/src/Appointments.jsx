@@ -1,5 +1,8 @@
+import { CalendarDays, CalendarCheck, CalendarClock } from 'lucide-react'
+import { EmptyPanel, MetricStrip } from './WorkspaceVisuals.jsx'
 import { gmailDeliveryLabel } from './GmailDeliveryActions.jsx'
 import { useLocation, useSearchParams } from 'react-router-dom'
+import { Avatar, Status } from './Presentation.jsx'
 import React, { useCallback, useState } from 'react'
 import { api, errorMessage } from './api'
 import { useGmailUpdates } from './useGmailUpdates'
@@ -55,7 +58,7 @@ function LinkedListings({ leadId, enquiryId, product, select, receive }) {
     {info && <>
       <p><strong>{info.customer}</strong> · {info.enquiry}</p>
       <p>Opportunity: {info.opportunity || 'No opportunity yet'} · Salesperson: {info.employee || 'Unassigned'}</p>
-      <p>Budget: {info.budget == null ? 'Unspecified' : new Intl.NumberFormat('en-AE', { style: 'currency', currency: info.currency }).format(info.budget)}</p>
+      <p>Budget: {info.budget == null ? 'Unspecified' : new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: info.currency }).format(info.budget)}</p>
       {info.requirements && <p>{info.requirements}</p>}
       <div className="record-actions">
         <input aria-label="Find alternative listings" value={query} onChange={event => setQuery(event.target.value)} maxLength={100} />
@@ -113,7 +116,7 @@ function AppointmentForm({ existing, title, submit, orgTimezone }) {
       })
     } finally { setSaving(false) }
   }
-  return <form className="card" onSubmit={save}>
+  return <form className="card workspace-form appointment-editor" onSubmit={save}>
     <h2>{existing._id ? 'Reschedule appointment' : `Schedule ${title.toLowerCase()}`}</h2>
     {existing._id ? <p>{existing.customerName} · {existing.productTitle} · {existing.location}</p> : <>
       {!parameters.get('enquiryId') && <RecordPicker kind="leads" label="Customer lead" id={leadId} onChange={id => {
@@ -176,7 +179,7 @@ function ViewingFeedback({ item, timezone, submit, close }) {
       : <label className="appointment-email-approval"><input name="createFollowUp" type="checkbox" /> Approve creating a follow-up task</label>}
     <div className="record-actions">
       <button className="primary">{edit ? 'Save feedback' : 'Confirm completion'}</button>
-      <button type="button" className="secondary" disabled={working} onClick={event => assist(event.currentTarget.form)}>Suggest alternatives and follow-up</button>
+      <button type="button" className="secondary generate-action" aria-busy={working} disabled={working} onClick={event => assist(event.currentTarget.form)}>Suggest alternatives and follow-up</button>
       <button type="button" className="secondary" onClick={close}>Close feedback form</button>
     </div>
     {assistance && <><p>{assistance.alternatives.length ? assistance.alternatives.join(' · ') : 'No matching alternatives are available.'}</p>
@@ -208,12 +211,14 @@ function AppointmentDetail({ id, revision, submit, reschedule, orgTimezone }) {
   if (error || !item) return <p role="alert" className="error">{error}</p>
   const change = (status, email) => submit('patch', `/appointments/${item._id}/status`, { from: item.status, status, ...(email ? { email } : {}) })
   const emailPath = '/appointments/' + item._id + '/email'
-  return <section className="card">
-    <h2>{item.customerName} · {item.productTitle}</h2>
-    <p>{item.status} · {appointmentTime(item.startsAt, item.timezone || orgTimezone)} · {item.location}</p>
+  return <section className="card module-panel appointment-detail">
+    <div className="workspace-detail-head"><Avatar name={item.customerName} /><div>
+      <h2>{item.customerName} · {item.productTitle}</h2>
+      <p>{appointmentTime(item.startsAt, item.timezone || orgTimezone)} · {item.location}</p>
+    </div><Status>{item.status}</Status></div>
     <div className="record-actions">
       {['Scheduled', 'Confirmed', 'No-show'].includes(item.status) && <button className="secondary" onClick={() => reschedule(item)}>Reschedule</button>}
-      {item.active && <button className="secondary" onClick={() => { if (window.confirm('Cancel this appointment?')) change('Cancelled') }}>Cancel appointment</button>}
+      {item.active && <button className="secondary danger-action" onClick={() => { if (window.confirm('Cancel this appointment?')) change('Cancelled') }}>Cancel appointment</button>}
       {item.active && Date.parse(item.startsAt) <= Date.now() && <>
         <button className="secondary" onClick={() => setFeedbackOpen(true)}>Mark completed</button>
         <button className="secondary" onClick={() => change('No-show')}>Mark no-show</button>
@@ -241,7 +246,7 @@ function AppointmentDetail({ id, revision, submit, reschedule, orgTimezone }) {
       <label className="appointment-email-approval"><input type="checkbox" disabled={!response.emailAvailable} checked={approve} onChange={event => setApprove(event.target.checked)} /> Approve confirmation email and later rescheduling or cancellation emails</label>
       {approve && <>
         <label>Confirmation email draft<textarea name="body" maxLength={4000} required value={draft ?? response.draft.body} onChange={event => setDraft(event.target.value)} /></label>
-        {response.aiEnabled && <button type="button" className="secondary" disabled={drafting} onClick={suggestDraft}>Suggest email wording with AI</button>}
+        {response.aiEnabled && <button type="button" className="secondary generate-action" aria-busy={drafting} disabled={drafting} onClick={suggestDraft}>Suggest email wording with AI</button>}
         {draftNote && <p role="status">{draftNote}</p>}
         <label>Send reminder this many hours before the appointment<input type="number" name="hours" min="1" max="168" placeholder="Optional" /></label>
       </>}
@@ -320,21 +325,26 @@ function AppointmentPage({ industry, timezone = 'Asia/Dubai' }) {
     <div className="heading"><div><h1>Appointments</h1><p>Schedule {title.toLowerCase()} appointments and manage their status.</p></div>
       <button className="primary" onClick={() => setForm(form ? null : {})}>{form ? 'Close form' : 'New appointment'}</button>
     </div>
+    {response && <MetricStrip label="Appointment overview" items={[
+      ['Appointments', response.total, CalendarDays],
+      ['Scheduled on this page', response.data.filter(item => item.status === 'Scheduled').length, CalendarClock],
+      ['Confirmed on this page', response.data.filter(item => item.status === 'Confirmed').length, CalendarCheck]
+    ]} />}
     {form && <AppointmentForm key={form._id || 'new'} existing={form} title={title} submit={submit} orgTimezone={timezone} />}
     {(error || writeError) && <p role="alert" className="error">{error || writeError}</p>}
     {selected && <AppointmentDetail key={selected} id={selected} revision={revision} submit={submit} reschedule={setForm} orgTimezone={timezone} />}
     {loading && <p role="status">Loading appointments…</p>}
-    {response && <section className="card">
+    {response && <section className="card workspace-register appointment-register">
       {response.data.length ? <div className="table-wrap"><table>
         <thead><tr><th>Customer</th><th>Listing</th><th>Time</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{response.data.map(item => <tr key={item._id}>
-          <td><strong>{item.customerName}</strong></td>
+          <td><div className="customer-cell"><Avatar name={item.customerName} /><strong>{item.customerName}</strong></div></td>
           <td>{item.productTitle}<small>{item.location}</small></td>
           <td>{appointmentTime(item.startsAt, item.timezone || timezone)}<small>{item.duration} minutes</small></td>
-          <td><span className="pill">{item.status}</span></td>
+          <td><Status>{item.status}</Status></td>
           <td><button className="secondary" disabled={working} onClick={() => setSelected(item._id)}>View appointment</button></td>
         </tr>)}</tbody>
-      </table></div> : <p className="muted">No appointments scheduled.</p>}
+      </table></div> : <EmptyPanel icon={CalendarDays}>No appointments scheduled.</EmptyPanel>}
       <div className="pagination"><span>{response.total} appointments · Page {response.page}</span>
         <button className="secondary" disabled={page === 1} onClick={() => { setForm(null); setPage(page - 1) }}>Previous</button>
         <button className="secondary" disabled={page * response.pageSize >= response.total} onClick={() => { setForm(null); setPage(page + 1) }}>Next</button>

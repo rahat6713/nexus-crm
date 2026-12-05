@@ -1,9 +1,20 @@
+import { Bell, BellRing } from 'lucide-react'
+import { EmptyPanel, MetricStrip } from './WorkspaceVisuals.jsx'
 import React, { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, errorMessage } from './api'
 import { useRecords } from './pages'
 
-export default function Notifications() {
+function supportDeadline(entry) {
+  const milestone = entry.supportKey?.split(':').at(-1)
+  const subject = milestone === 'response' ? 'First response' : milestone === 'resolution' ? 'Resolution' : ''
+  if (entry.kind === 'Support escalation') return subject ? subject + ' SLA deadline missed' : 'Support SLA deadline missed'
+  if (entry.kind === 'Support SLA reminder') return subject ? subject + ' due' : 'SLA deadline'
+  if (entry.kind === 'Support assignment') return 'Resolution deadline'
+  return ''
+}
+
+export default function Notifications({ timezone }) {
   const [page, setPage] = useState(1)
   const [version, setVersion] = useState(0)
   const [failure, setFailure] = useState('')
@@ -19,12 +30,17 @@ export default function Notifications() {
     <div className="heading"><div><h1>Notifications</h1><p>Appointment reminders and support updates.</p></div></div>
     {(error || failure) && <p className="error" role="alert">{error || failure}</p>}
     {loading && <p role="status">Loading notifications…</p>}
-    {response && <section className="card">
-      {!response.data.length && <p className="muted">No notifications yet.</p>}
-      {response.data.map(entry => <article className="inbox-message" key={entry._id}>
-        <strong>{entry.kind}</strong>
+    {response && <MetricStrip label="Notification overview" items={[
+      ['Notifications', response.total, Bell],
+      ['Unread on this page', response.data.filter(entry => !entry.readAt).length, BellRing]
+    ]} />}
+    {response && <section className="card module-panel notification-feed">
+      {!response.data.length && <EmptyPanel icon={Bell}>No notifications yet.</EmptyPanel>}
+      {response.data.map(entry => <article className="inbox-message" key={entry._id} data-unread={!entry.readAt}>
+        <strong><Bell size={15} aria-hidden="true" />{entry.kind}</strong>
         {entry.appointmentId && <p>{entry.appointmentId.customerName} · {entry.appointmentId.productTitle}</p>}
-        <small>{new Date(entry.startsAt).toLocaleString()}
+        {entry.supportContext && <p>{[entry.supportContext.customerName, entry.supportContext.subject].filter(Boolean).join(' · ')}</p>}
+        <small>{supportDeadline(entry) && supportDeadline(entry) + ' · '}{new Date(entry.startsAt).toLocaleString(undefined, { timeZone: timezone })}
           {entry.appointmentId && (entry.appointmentId.startsAt !== entry.startsAt || ['Cancelled', 'No-show'].includes(entry.appointmentId.status)) ? ' · Appointment changed' : ''}
         </small>
         <div className="record-actions">

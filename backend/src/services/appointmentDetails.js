@@ -17,19 +17,31 @@ export function localAppointmentTime(value, timezone) {
   return null
 }
 
+const normalizeListingText = value => String(value ?? '').normalize('NFKC').toLowerCase()
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const containsPhrase = (text, phrase) => (' ' + normalizeListingText(text) + ' ').includes(' ' + normalizeListingText(phrase) + ' ')
+const listingPurpose = value => {
+  const purpose = normalizeListingText(value)
+  if (['sale', 'for sale', 'purchase', 'buy'].includes(purpose)) return 'sale'
+  if (['rent', 'for rent', 'rental', 'lease'].includes(purpose)) return 'rent'
+  return purpose
+}
+
 export function matchAppointmentListing(product, requirement) {
   const warnings = []
   const attributes = product.attributes || {}
-  const text = value => String(value || '').toLowerCase()
-  if (requirement.location && !text(product.location).includes(text(requirement.location))) warnings.push('Location differs')
-  if (requirement.propertyType && !text(attributes.propertyType || attributes.type || product.title).includes(text(requirement.propertyType))) warnings.push('Property type differs or is unspecified')
-  if (requirement.bedrooms != null) {
-    const bedrooms = attributes.bedrooms ?? product.title?.match(/\b(\d+)\s*(?:BHK|bedroom)/i)?.[1]
-    if (bedrooms == null || Number(bedrooms) !== requirement.bedrooms) warnings.push('Bedroom count differs or is unspecified')
+  if (requirement.location && !containsPhrase(product.location, requirement.location)) warnings.push('Location differs')
+  if (requirement.propertyType && !containsPhrase(attributes.propertyType || attributes.type || product.title, requirement.propertyType) &&
+      (attributes.propertyType || attributes.type || !containsPhrase(product.description, requirement.propertyType))) {
+    warnings.push('Property type differs or is unspecified')
   }
-  if (requirement.intent) {
-    const purpose = { purchase: 'sale', buy: 'sale', rental: 'rent', rent: 'rent' }[text(requirement.intent)] || text(requirement.intent)
-    if (purpose !== text(attributes.purpose)) warnings.push('Purchase or rental preference differs or is unspecified')
+  if (requirement.bedrooms != null) {
+    const bedrooms = attributes.bedrooms ?? product.title?.match(/\b(\d+)\s*[-–—]?\s*(?:BHK|bedrooms?|beds?)\b/i)?.[1]
+      ?? product.description?.match(/\b(\d+)\s*[-–—]?\s*(?:BHK|bedrooms?|beds?)\b/i)?.[1]
+    if (bedrooms == null || Number(bedrooms) !== Number(requirement.bedrooms)) warnings.push('Bedroom count differs or is unspecified')
+  }
+  if (requirement.intent && listingPurpose(requirement.intent) !== listingPurpose(attributes.purpose)) {
+    warnings.push('Purchase or rental preference differs or is unspecified')
   }
   if (requirement.budget != null && (product.price == null || product.price > requirement.budget)) warnings.push('Price exceeds budget or is unspecified')
   return { ...product, warnings, score: -warnings.length }

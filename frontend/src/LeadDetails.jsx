@@ -1,5 +1,6 @@
 import { GmailDeliveryActions, gmailDeliveryLabel } from './GmailDeliveryActions.jsx'
 import { EmailBody } from './EmailBody.jsx'
+import { Avatar } from './Presentation.jsx'
 import React, { useCallback, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
@@ -19,7 +20,7 @@ export default function LeadDetails({ currency, timezone }) {
   useGmailUpdates(refresh)
   const records = useRecords(path, revision)
   const lead = records.response?.data
-  const money = new Intl.NumberFormat('en-AE', { style: 'currency', currency })
+  const money = new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency })
   async function save(method, action, data, form) {
     setBusy(true)
     setError('')
@@ -31,16 +32,37 @@ export default function LeadDetails({ currency, timezone }) {
     } catch (error) { setError(errorMessage(error)); return false }
     finally { setBusy(false) }
   }
+  const activities = lead ? [
+    ...lead.messages.map(row => ({ ...row, at: row.occurredAt || row.createdAt, label: row.channel + ' · ' + row.direction, text: [row.subject, row.body].filter(Boolean).join(' · ') })),
+    ...(lead.activities || []).map(row => ({ ...row, at: row.createdAt, label: row.kind }))
+  ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)) : []
+  const followUps = activities.filter(item => item.kind === 'Follow-up' && !item.completedAt)
+    .sort((a, b) => (Date.parse(a.dueAt) || Infinity) - (Date.parse(b.dueAt) || Infinity))
+  const activity = item => <article className="inbox-message" key={item._id}>
+    <strong>{item.label}{item.enquiryId && ' · ' + (lead.enquiries.find(row => row._id === item.enquiryId)?.title || 'Enquiry')}</strong>
+    {item.channel === 'Email' && item.direction === 'Inbound'
+      ? <>{item.subject && <p>{item.subject}</p>}<EmailBody body={item.body} /></> : <p>{item.text}</p>}
+    {item.channel === 'Email' && item.deliveryStatus && (item.direction === 'Outbound' && item.providerMailbox
+      ? <GmailDeliveryActions message={item} refresh={refresh} />
+      : <small>{gmailDeliveryLabel(item.deliveryStatus)}</small>)}
+
+    {item.quotationId && <Link to={'/quotations?quotationId=' + item.quotationId}>Related quotation</Link>}
+    {item.counterofferMinor != null && <p>Customer counteroffer · {new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: item.currency || currency }).format(item.counterofferMinor / 100)}</p>}
+    {item.agreedAmountMinor != null && <p>Agreed amount · {new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: item.currency || currency }).format(item.agreedAmountMinor / 100)}</p>}
+    {item.proposalMinor != null && <p>Salesperson proposal · {new Intl.NumberFormat('en-AE', { style: 'currency', currencyDisplay: 'code', currency: item.currency || currency }).format(item.proposalMinor / 100)}</p>}
+    <small>{displayDate(item.at)}{item.dueAt && ' · Due ' + displayDate(item.dueAt)}</small>
+    {item.kind === 'Follow-up' && (item.completedAt ? <small>Completed {displayDate(item.completedAt)}</small> : <button className="secondary" disabled={busy} onClick={() => save('patch', '/activities/' + item._id)}>Mark complete</button>)}
+  </article>
   return <>
     <Link to="/leads" className="secondary">Back to leads</Link>
     {(error || records.error) && <p className="error" role="alert">{error || records.error}</p>}
     {records.loading && <p role="status">Loading lead…</p>}
     {lead && <>
-      <section className="card"><h1>{lead.name}</h1><p>{lead.email || 'No email'} · {lead.phone || 'No phone'}</p>
+      <section className="card customer-profile"><div className="customer-cell"><Avatar name={lead.name} /><h1>{lead.name}</h1></div><p>{lead.email || 'No email'} · {lead.phone || 'No phone'}</p>
         <p>{lead.source || 'Unknown source'} · {lead.status} · {lead.assignee?.name || 'Unassigned'}</p>
         {lead.opportunity?.stage && <p>Original opportunity · {lead.opportunity.title} · {lead.opportunity.stage}</p>}
       </section>
-      <section className="card"><h2>Enquiries and opportunities</h2>
+      <section className="card module-panel"><h2>Enquiries and opportunities</h2>
         {!lead.enquiries?.length && <p className="muted">No separate enquiries recorded.</p>}
         {lead.enquiries?.map(item => {
           const query = new URLSearchParams({ leadId: id, enquiryId: item._id, enquiry: item.title, customer: lead.name })
@@ -132,24 +154,11 @@ export default function LeadDetails({ currency, timezone }) {
         {!lead.appointments.length && !lead.quotations.length && <p className="muted">No appointments or quotations.</p>}
       </section>
       <section className="card"><h2>Activity and conversations</h2>
-        {[
-          ...lead.messages.map(row => ({ ...row, at: row.occurredAt || row.createdAt, label: row.channel + ' · ' + row.direction, text: [row.subject, row.body].filter(Boolean).join(' · ') })),
-          ...(lead.activities || []).map(row => ({ ...row, at: row.createdAt, label: row.kind }))
-        ].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map(item => <article className="inbox-message" key={item._id}>
-          <strong>{item.label}{item.enquiryId && ' · ' + (lead.enquiries.find(row => row._id === item.enquiryId)?.title || 'Enquiry')}</strong>
-          {item.channel === 'Email' && item.direction === 'Inbound'
-            ? <>{item.subject && <p>{item.subject}</p>}<EmailBody body={item.body} /></> : <p>{item.text}</p>}
-          {item.channel === 'Email' && item.deliveryStatus && (item.direction === 'Outbound' && item.providerMailbox
-            ? <GmailDeliveryActions message={item} refresh={refresh} />
-            : <small>{gmailDeliveryLabel(item.deliveryStatus)}</small>)}
-
-          {item.quotationId && <Link to={'/quotations?quotationId=' + item.quotationId}>Related quotation</Link>}
-          {item.counterofferMinor != null && <p>Customer counteroffer · {new Intl.NumberFormat('en-AE', { style: 'currency', currency: item.currency || currency }).format(item.counterofferMinor / 100)}</p>}
-          {item.agreedAmountMinor != null && <p>Agreed amount · {money.format(item.agreedAmountMinor / 100)}</p>}
-          {item.proposalMinor != null && <p>Salesperson proposal · {new Intl.NumberFormat('en-AE', { style: 'currency', currency: item.currency || currency }).format(item.proposalMinor / 100)}</p>}
-          <small>{displayDate(item.at)}{item.dueAt && ' · Due ' + displayDate(item.dueAt)}</small>
-          {item.kind === 'Follow-up' && (item.completedAt ? <small>Completed {displayDate(item.completedAt)}</small> : <button className="secondary" disabled={busy} onClick={() => save('patch', '/activities/' + item._id)}>Mark complete</button>)}
-        </article>)}
+        {followUps.length > 0 && <section aria-labelledby="open-follow-ups">
+          <h3 id="open-follow-ups">Open follow-ups ({followUps.length})</h3>
+          {followUps.map(activity)}
+        </section>}
+        {activities.filter(item => item.kind !== 'Follow-up' || item.completedAt).map(activity)}
         <form onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget

@@ -1,3 +1,4 @@
+import { BellRing, CalendarCheck, Timer } from 'lucide-react'
 import React, { useState } from 'react'
 import { api, errorMessage } from './api'
 import { useRecords } from './pages'
@@ -21,11 +22,20 @@ function SettingsForm({ settings }) {
     } catch (error) { setError(errorMessage(error)) }
     finally { setSaving(false) }
   }
-  return <form className="card" onSubmit={submit}>
+  return <form className="card workspace-form automation-editor" onSubmit={submit}>
     <h2>Appointment notifications</h2>
-    <label><input type="checkbox" name="reminderEnabled" defaultChecked={settings.reminderEnabled} /> Create upcoming appointment reminders</label>
-    <label>Hours before the appointment<input type="number" name="reminderHours" defaultValue={settings.reminderHours} step="1" min="1" max="168" required /></label>
-    <label><input type="checkbox" name="followUpEnabled" defaultChecked={settings.followUpEnabled} /> Create follow-up notifications for completed appointments</label>
+    <div className="automation-rule">
+      <span className="workspace-symbol"><BellRing size={19} aria-hidden="true" /></span>
+      <label><input type="checkbox" name="reminderEnabled" defaultChecked={settings.reminderEnabled} /> Create upcoming appointment reminders</label>
+    </div>
+    <div className="automation-rule automation-timing">
+      <span className="workspace-symbol"><Timer size={19} aria-hidden="true" /></span>
+      <label>Hours before the appointment<input type="number" name="reminderHours" defaultValue={settings.reminderHours} step="1" min="1" max="168" required /></label>
+    </div>
+    <div className="automation-rule">
+      <span className="workspace-symbol"><CalendarCheck size={19} aria-hidden="true" /></span>
+      <label><input type="checkbox" name="followUpEnabled" defaultChecked={settings.followUpEnabled} /> Create follow-up notifications for completed appointments</label>
+    </div>
     {error && <p className="error" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     <button className="primary" disabled={saving}>Save automation settings</button>

@@ -6,6 +6,8 @@ import bcrypt from 'bcryptjs'
 import mongoose from 'mongoose'
 import { Appointment, AutomationSettings, DocumentationFile, InboxRevision, Lead, Message, Notification, Organization, Product, Quotation, ReservationWorkflow, Session, SupportTicket, User } from '../backend/src/models/index.js'
 
+const sidebar = page => page.getByRole('navigation', { name: 'Main navigation' })
+
 test.beforeAll(async () => {
   await mongoose.connect(process.env.NEXUS_E2E_URI, { serverSelectionTimeoutMS: 10000 })
 })
@@ -33,7 +35,7 @@ for (const industry of ['real-estate', 'automotive']) {
       await page.getByLabel('Password').fill(password)
       await page.getByRole('button', { name: 'Sign in' }).click()
       await expect(page.getByRole('heading', { name: 'Sales overview' })).toBeVisible()
-      await page.getByRole('link', { name: 'Unified inbox' }).click()
+      await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
       await page.getByRole('button', { name: 'Simulate enquiry' }).click()
       await page.getByLabel('Channel', { exact: true }).selectOption(realEstate ? 'WhatsApp' : 'Call')
       await page.getByLabel('Customer name').fill('Browser Customer')
@@ -45,17 +47,18 @@ for (const industry of ['real-estate', 'automotive']) {
       await preview.click()
       await expect(page.getByRole('heading', { name: 'Browser Customer', exact: true })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Sales assistant' }).click()
+      await sidebar(page).getByRole('link', { name: 'Sales assistant' }).click()
       await page.getByLabel('Customer lead', { exact: true }).selectOption({ label: 'Browser Customer · +12025550187' })
       await page.getByRole('button', { name: 'Suggest listings' }).click()
       await expect(page.getByText(`${listing} · DEMO-1 · Dubai`)).toBeVisible()
 
-      await page.getByRole('link', { name: 'Leads', exact: true }).click()
+      await sidebar(page).getByRole('link', { name: 'Leads', exact: true }).click()
       await page.getByLabel('Status for Browser Customer').selectOption('Qualified')
+      await page.getByLabel('Actions for Browser Customer').click()
       await page.getByRole('button', { name: 'Convert', exact: true }).click()
-      await expect(page.getByText('Converted', { exact: true })).toBeVisible()
+      await expect(page.getByRole('row').filter({ hasText: 'Browser Customer' }).getByText('Converted', { exact: true })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Appointments' }).click()
+      await sidebar(page).getByRole('link', { name: 'Appointments' }).click()
       await page.getByRole('button', { name: 'New appointment' }).click()
       await page.getByLabel('Customer lead', { exact: true }).selectOption({ label: 'Browser Customer · +12025550187' })
       await page.getByLabel('Listing', { exact: true }).selectOption({ label: `${listing} · DEMO-1` })
@@ -68,11 +71,11 @@ for (const industry of ['real-estate', 'automotive']) {
       await expect(approvalLabel).toHaveCSS('display', 'flex')
       await page.getByRole('button', { name: 'New appointment' }).click()
       await expect(page.getByRole('button', { name: 'Save appointment' })).toBeVisible()
-      await page.getByRole('link', { name: 'Quotations' }).click()
-      await page.getByRole('link', { name: 'Appointments' }).click()
+      await sidebar(page).getByRole('link', { name: 'Quotations' }).click()
+      await sidebar(page).getByRole('link', { name: 'Appointments' }).click()
       await expect(page.getByRole('button', { name: 'Save appointment' })).toHaveCount(0)
 
-      await page.getByRole('link', { name: 'Quotations' }).click()
+      await sidebar(page).getByRole('link', { name: 'Quotations' }).click()
       await page.getByRole('button', { name: 'New quotation' }).click()
       await page.getByLabel('Customer lead', { exact: true }).selectOption({ label: 'Browser Customer · +12025550187' })
       await page.getByLabel('Listing', { exact: true }).selectOption({ label: `${listing} · DEMO-1` })
@@ -90,39 +93,64 @@ for (const industry of ['real-estate', 'automotive']) {
       await page.getByRole('button', { name: 'Download quotation PDF' }).click()
       expect((await download).suggestedFilename()).toMatch(/^QT-.*\.pdf$/)
 
-      await page.getByRole('link', { name: realEstate ? 'Properties' : 'Vehicles' }).click()
+      await sidebar(page).getByRole('link', { name: realEstate ? 'Properties' : 'Vehicles' }).click()
       await page.getByRole('button', { name: 'Reserve', exact: true }).click()
       await page.getByLabel('Lead', { exact: true }).selectOption({ label: 'Browser Customer · +12025550187' })
       await page.getByRole('button', { name: 'Confirm reservation' }).click()
       await expect(page.getByText('Reserved', { exact: true })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Sales pipeline' }).click()
+      await sidebar(page).getByRole('link', { name: 'Sales pipeline' }).click()
       await page.getByRole('button', { name: 'Complete sale', exact: true }).click()
-      await page.getByLabel('Approved quotation').selectOption({ index: 1 })
-      await page.getByLabel('Confirmed payment reference').fill('TEST-PAY-001')
-      await page.getByLabel('Completed documentation reference').fill('TEST-DOC-001')
+      await expect(page.getByRole('button', { name: 'Confirm sale' })).toBeDisabled()
+      await expect(page.getByText('An accepted quotation is required', { exact: false })).toBeVisible()
+
+      // Provide isolated acceptance, payment and approval records for the close-sale UI.
+      const customer = await Lead.findOne({ ...scope, name: 'Browser Customer' })
+      const quote = await Quotation.findOne({ ...scope, leadId: customer._id, status: 'Approved' })
+      const at = new Date()
+      const expiresAt = new Date(Date.now() + 86400000)
+      await Quotation.updateOne({ ...scope, _id: quote._id }, { $set: { acceptance: {
+        messageId: new mongoose.Types.ObjectId(), at, amountMinor: quote.amounts.total
+      } } })
+      const workflow = await ReservationWorkflow.create({ ...scope, leadId: customer._id, quotationId: quote._id,
+        productId: quote.productId, enquiryId: quote.enquiryId, opportunityId: quote.opportunityId || quote.enquiryId || customer._id,
+        expiresAt, status: 'Approved', currency: quote.currency, agreedAmountMinor: quote.amounts.total,
+        bookingMinor: quote.amounts.total, paymentAmountMinor: quote.amounts.total,
+        paymentStatus: 'Verified', paymentReference: 'TEST-PAY-001',
+        documentation: { startedAt: at, finalApprovedAt: at, finalApprovedBy: user._id } })
+      await Product.updateOne({ ...scope, _id: quote.productId }, { $set: { 'reservation.workflowId': workflow._id } })
+      await Lead.updateOne({ ...scope, _id: customer._id, ...(quote.enquiryId ? { 'enquiries._id': quote.enquiryId } : {}) },
+        { $set: { [quote.enquiryId ? 'enquiries.$.opportunity.stage' : 'opportunity.stage']: 'Documentation' } })
+      await page.reload()
+      await page.getByRole('button', { name: 'Complete sale', exact: true }).click()
+      await expect(page.getByLabel('Accepted quotation')).toHaveValue(/QT-/)
+      await expect(page.getByLabel('Confirmed payment reference')).toHaveValue('TEST-PAY-001')
+      await expect(page.getByLabel('Confirmed payment reference')).not.toBeEditable()
+      await expect(page.getByLabel('Completed documentation reference')).toHaveValue(/^DOC-/)
+      const documentationReference = await page.getByLabel('Completed documentation reference').inputValue()
+      await expect(page.getByLabel('Completed documentation reference')).not.toBeEditable()
       await page.getByRole('button', { name: 'Confirm sale' }).click()
       await expect(page.getByRole('heading', { name: 'Closed Won 1' })).toBeVisible()
-      await page.getByRole('link', { name: 'Quotations', exact: true }).click()
+      await sidebar(page).getByRole('link', { name: 'Quotations', exact: true }).click()
       await page.getByRole('button', { name: 'View details' }).click()
       await page.getByRole('button', { name: 'Prepare sale confirmation email' }).click()
       await expect(page.getByText('DEMONSTRATION TRANSACTION', { exact: false })).toBeVisible()
-      await expect(page.getByText('Documentation approved · TEST-DOC-001', { exact: false })).toBeVisible()
+      await expect(page.getByText('Documentation approved · ' + documentationReference, { exact: false })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Approve and send sale confirmation' })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Revise quotation' })).toHaveCount(0)
-      await page.getByRole('link', { name: realEstate ? 'Properties' : 'Vehicles' }).click()
+      await sidebar(page).getByRole('link', { name: realEstate ? 'Properties' : 'Vehicles' }).click()
       await expect(page.getByText('Sold', { exact: true })).toBeVisible()
-      await page.getByRole('link', { name: 'Leads', exact: true }).click()
+      await sidebar(page).getByRole('link', { name: 'Leads', exact: true }).click()
       await page.getByRole('link', { name: 'Browser Customer', exact: true }).click()
       await page.getByRole('heading', { name: 'Enquiries and opportunities', exact: true }).waitFor()
       await page.getByLabel('Requirement title', { exact: true }).fill('Independent follow-on requirement')
       await page.getByLabel('Create an opportunity now').check()
       await page.getByRole('button', { name: 'Save enquiry', exact: true }).click()
       await expect(page.getByText('Independent follow-on requirement · Qualified')).toBeVisible()
-      await page.getByRole('link', { name: 'Sales pipeline' }).click()
+      await sidebar(page).getByRole('link', { name: 'Sales pipeline' }).click()
       await expect(page.getByText('Independent follow-on requirement', { exact: true })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Customer support' }).click()
+      await sidebar(page).getByRole('link', { name: 'Customer support' }).click()
       await page.getByRole('button', { name: 'New support ticket' }).click()
       await page.getByLabel('Search customers').fill('Browser Customer')
       await page.getByLabel('Existing customer').selectOption({ label: 'Browser Customer' })
@@ -179,17 +207,17 @@ for (const industry of ['real-estate', 'automotive']) {
       await page.getByRole('button', { name: 'Apply filters' }).click()
       await expect(page.getByRole('link', { name: 'Delivery question' })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Automation', exact: true }).click()
+      await sidebar(page).getByRole('link', { name: 'Automation', exact: true }).click()
       await page.getByLabel('Hours before the appointment').fill('12')
       await page.getByRole('button', { name: 'Save automation settings' }).click()
       await expect(page.getByText('Automation settings saved.')).toBeVisible()
 
-      await page.getByRole('link', { name: 'Global search' }).click()
+      await sidebar(page).getByRole('link', { name: 'Global search' }).click()
       await page.getByLabel('Search CRM records').fill(listing)
       await page.getByRole('button', { name: 'Search', exact: true }).click()
       await expect(page.getByRole('link', { name: new RegExp(listing + '.*DEMO-1') })).toBeVisible()
 
-      await page.getByRole('link', { name: 'Reports', exact: true }).click()
+      await sidebar(page).getByRole('link', { name: 'Reports', exact: true }).click()
       await expect(page.getByText('Sales completed', { exact: true })).toBeVisible()
       const revenue = page.getByRole('row').filter({ hasText: 'Sales completed' })
       await expect(revenue.getByText('Demonstration', { exact: true })).toBeVisible()
@@ -208,7 +236,7 @@ for (const industry of ['real-estate', 'automotive']) {
       await expect(page.getByRole('row').filter({ hasText: 'Current support tickets' })).toBeVisible()
 
     } finally {
-      await Promise.all([Appointment, AutomationSettings, DocumentationFile, Lead, Message, Notification, Product, Quotation, SupportTicket, User].map(model => model.deleteMany(scope)))
+      await Promise.all([Appointment, AutomationSettings, DocumentationFile, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, SupportTicket, User].map(model => model.deleteMany(scope)))
       if (user) await Session.deleteMany({ userId: user.id })
       await Organization.deleteOne({ _id: organization.id })
     }
@@ -249,7 +277,7 @@ test('reviews a quotation reply and saves a revision draft without sending', asy
     await page.getByLabel('Email').fill(email)
     await page.getByLabel('Password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
-    await page.getByRole('link', { name: 'Unified inbox' }).click()
+    await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
     await page.getByRole('button', { name: /Re: Family Villa quotation/ }).click()
     await expect(page.getByText('Show quoted message')).toBeVisible()
     await expect(page.locator('details').filter({ hasText: 'Show quoted message' })).not.toHaveAttribute('open', '')
@@ -306,7 +334,7 @@ test('confirms an existing acceptance and requires a separate reservation approv
     await page.getByLabel('Email').fill(email)
     await page.getByLabel('Password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
-    await page.getByRole('link', { name: 'Unified inbox' }).click()
+    await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
     await page.getByRole('button', { name: /Re: R1 approved quotation/ }).click()
     await page.getByRole('button', { name: 'Review quotation reply' }).click()
     await expect(page.getByRole('button', { name: 'Start negotiation' })).toHaveCount(0)
@@ -324,7 +352,7 @@ test('confirms an existing acceptance and requires a separate reservation approv
     await Message.create({ ...common, direction: 'Inbound', senderAddress: lead.email, subject: 'Re: R1 booking payment',
       eventId: 'r1-payment-report', inReplyTo: '<r1@example.test>', replyHeader: '<r1-payment@example.test>',
       occurredAt: new Date(), body: 'I made a simulated booking payment of AED 50,000. Payment reference: DEMO-PAY-1001.' })
-    await page.getByRole('link', { name: 'Unified inbox' }).click()
+    await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
     await page.getByRole('button', { name: /Re: R1 booking payment/ }).click()
     await page.getByRole('article').filter({ hasText: 'DEMO-PAY-1001' }).getByRole('button', { name: 'Review quotation reply' }).click()
     await expect(page.getByText('Booking payment reported', { exact: true })).toBeVisible()
@@ -380,7 +408,7 @@ test('retains an unresolved Gmail compose intent across a browser reload', async
     await page.getByLabel('Email').fill(user.email)
     await page.getByLabel('Password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
-    await page.getByRole('link', { name: 'Unified inbox' }).click()
+    await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
     for (let attempt = 0; attempt < 2; attempt++) {
       await page.getByRole('button', { name: 'Compose', exact: true }).click()
       await page.getByLabel('Customer lead', { exact: true }).selectOption({ label: 'Compose customer · compose-customer@example.test' })
@@ -412,7 +440,18 @@ test('refreshes an open Inbox conversation from a worker and renders HTML email 
     threadId, gmailRelevant: true, simulated: false, subject: 'Original conversation', body: 'Previous update',
     deliveryStatus: 'Received', eventId: 'mail-before', providerId: 'mail-before' }
   try {
-    await Message.create(original)
+    await Message.create([
+      original,
+      ...Array.from({ length: 12 }, (_, index) => ({
+        ...original, threadId: 'other-' + index, subject: 'Separate conversation ' + index,
+        eventId: 'other-' + index, providerId: 'other-' + index, occurredAt: new Date(Date.now() - 60000)
+      })),
+      { ...original, eventId: 'mail-long', providerId: 'mail-long', occurredAt: new Date(Date.now() - 10000),
+        body: Array.from({ length: 65 }, (_, index) => 'Earlier property note ' + index).join('\n') }
+    ])
+    await Lead.updateOne({ ...scope, _id: lead._id }, { $push: { activities: {
+      kind: 'Follow-up', text: 'Confirm the available viewing options', createdAt: new Date(), dueAt: new Date(Date.now() + 3600000)
+    } } })
     const remoteRequests = []
     await page.route('https://example.test/pixel', route => {
       remoteRequests.push(route.request().url())
@@ -422,7 +461,7 @@ test('refreshes an open Inbox conversation from a worker and renders HTML email 
     await page.getByLabel('Email').fill(user.email)
     await page.getByLabel('Password').fill(password)
     await page.getByRole('button', { name: 'Sign in' }).click()
-    await page.getByRole('link', { name: 'Unified inbox' }).click()
+    await sidebar(page).getByRole('link', { name: 'Unified inbox' }).click()
     await page.getByRole('button', { name: /Original conversation/ }).click()
     const detail = page.locator('.conversation-detail')
     await expect(detail.getByText('Previous update')).toBeVisible()
@@ -440,10 +479,25 @@ test('refreshes an open Inbox conversation from a worker and renders HTML email 
     await expect(detail.getByText(/Quoted earlier email/)).toBeVisible()
     await expect(detail.getByText('unsafe fixture text')).toHaveCount(0)
     expect(remoteRequests).toEqual([])
-    await page.getByRole('link', { name: 'Leads', exact: true }).click()
+    const list = page.getByRole('region', { name: 'Conversation list' })
+    for (const width of [1280, 700]) {
+      await page.setViewportSize({ width, height: 800 })
+      for (const panel of [list, detail]) {
+        expect(await panel.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+        expect(await panel.evaluate(element => getComputedStyle(element).overflowY)).toBe('auto')
+      }
+      await detail.evaluate(element => { element.scrollTop = 0 })
+      await list.evaluate(element => { element.scrollTop = 80 })
+      expect(await detail.evaluate(element => element.scrollTop)).toBe(0)
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await sidebar(page).getByRole('link', { name: 'Leads', exact: true }).click()
     await page.getByRole('link', { name: lead.name }).click()
     await expect(page.getByText('مرحبًا & bonjour')).toBeVisible()
     await expect(page.getByText('Received', { exact: true }).first()).toBeVisible()
+    const followUps = page.getByRole('region', { name: 'Open follow-ups (1)' })
+    await expect(followUps.getByText('Confirm the available viewing options')).toBeVisible()
+    await expect(followUps.getByRole('button', { name: 'Mark complete' })).toBeVisible()
   } finally {
     await Session.deleteMany({ userId: user._id })
     await Promise.all([InboxRevision.deleteMany(scope), Message.deleteMany(scope), Lead.deleteMany(scope), User.deleteMany(scope),

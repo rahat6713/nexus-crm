@@ -34,7 +34,7 @@ async function candidates(req, { row, quote, lead }) {
   const acceptance = await Message.findOne({ ...req.tenant, _id: quote.acceptance.messageId, leadId: lead._id })
   const thread = acceptance?.threadId && { threadId: acceptance.threadId, providerMailbox: acceptance.providerMailbox }
   const emails = await Message.find({ ...req.tenant, leadId: lead._id, channel: 'Email', direction: 'Inbound',
-    inboxArchivedAt: null, 'attachments.0': { $exists: true }, $or: [{ quotationId: quote._id }, ...(thread ? [thread] : [])]
+    inboxArchivedAt: null, gmailDuplicateOf: null, 'attachments.0': { $exists: true }, $or: [{ quotationId: quote._id }, ...(thread ? [thread] : [])]
   }).sort({ occurredAt: -1, _id: -1 }).limit(30)
   const matched = await Promise.all(emails.map(async message => {
     if (!(await findQuotationReply(req.tenant, message, lead))?._id.equals(quote._id)) return null

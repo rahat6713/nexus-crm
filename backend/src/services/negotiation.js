@@ -8,29 +8,57 @@ export function matchesLegacyQuote(row, quote) {
     new Intl.NumberFormat('en-AE', { style: 'currency', currency: quote.currency }).format(quote.amounts[key] / 100)))
 }
 
-export async function findQuotationReply(tenant, message, lead) {
-  if (message.simulated || message.supportTicketId || message.gmailAutomated || message.direction !== 'Inbound' || message.channel !== 'Email' ||
+export async function findQuotationReply(tenant, message, lead, depth = 0) {
+  if (depth >= 12 || message.simulated || message.supportTicketId || message.gmailAutomated || message.direction !== 'Inbound' || message.channel !== 'Email' ||
       !lead.email || (message.senderAddress || message.sender)?.toLowerCase() !== lead.email.toLowerCase()) return null
   if (propertyEnquiryEvidence(message)?.fresh) return null
   const { reply } = splitEmailReply(message.body)
   const mailbox = message.providerMailbox
   if (!mailbox) return null
   const quoteScope = { ...tenant, leadId: lead._id, status: 'Approved' }
-  const headers = [message.inReplyTo, ...(message.references || [])].filter(Boolean)
+  const parentHeader = message.inReplyTo || message.replyParentId
+  const headers = [parentHeader, ...(message.references || [])].filter(Boolean)
   const sentScope = { ...tenant, leadId: lead._id, providerMailbox: mailbox,
     channel: 'Email', direction: 'Outbound', simulated: false, recipients: lead.email.toLowerCase(),
     providerId: { $type: 'string' }, deliveryStatus: { $in: ['Accepted', 'Delivered'] }, gmailDuplicateOf: null, inboxArchivedAt: null,
     ...(message.occurredAt ? { occurredAt: { $lte: message.occurredAt } } : {}) }
   const { deliveryStatus, providerId, ...parentScope } = sentScope
-  const directParent = message.inReplyTo && await Message.findOne({ ...parentScope,
-    $or: [{ outboundHeader: message.inReplyTo }, { gmailMessageId: message.inReplyTo }]
-  }).select('supportTicketId quotationId reservationWorkflowId deliveryStatus providerId')
+  const threadScope = message.threadId ? { threadId: message.threadId } : {}
+  const directParents = parentHeader && await Message.find({ ...parentScope, ...threadScope,
+    $or: [{ outboundHeader: parentHeader }, { gmailMessageId: parentHeader }]
+  }).limit(2)
+  if (directParents?.length > 1) return null
+  const directParent = directParents?.[0]
   if (directParent && (directParent.supportTicketId || !directParent.providerId ||
     !deliveryStatus.$in.includes(directParent.deliveryStatus))) return null
-  const enquiryParent = message.inReplyTo && !directParent && await Message.findOne({
+
+  // A manual reply can omit the original quotation headers from the next Gmail References list.
+  // Follow the CRM's saved reply parent within this customer, thread and mailbox instead.
+  if (directParent?.replyParentId && !directParent.reservationWorkflowId &&
+      (!directParent.quotationId || directParent.gmailNegotiationReply)) {
+    const parents = await Message.find({ ...tenant, leadId: lead._id, providerMailbox: mailbox,
+      threadId: directParent.threadId, channel: 'Email', inboxArchivedAt: null,
+      gmailDuplicateOf: null, occurredAt: { $lte: directParent.occurredAt },
+      $or: [{ gmailMessageId: directParent.replyParentId }, { direction: 'Inbound', replyHeader: directParent.replyParentId },
+        { direction: 'Outbound', outboundHeader: directParent.replyParentId }]
+    }).limit(2)
+    if (parents.length !== 1) return null
+    const parent = parents[0]
+    const ancestor = parent.direction === 'Inbound' ? parent : {
+      channel: 'Email', direction: 'Inbound', senderAddress: lead.email, body: '', subject: '',
+      providerMailbox: mailbox, threadId: directParent.threadId, occurredAt: directParent.occurredAt,
+      inReplyTo: directParent.replyParentId
+    }
+    const quote = await findQuotationReply(tenant, ancestor, lead, depth + 1)
+    return quote && [directParent, message].every(row =>
+      (!row.quotationId || quote._id.equals(row.quotationId)) &&
+      (!row.enquiryId || quote.enquiryId?.equals(row.enquiryId)) &&
+      (!row.opportunityId || (quote.opportunityId || quote.enquiryId || lead._id).equals(row.opportunityId))) ? quote : null
+  }
+  const enquiryParent = parentHeader && !directParent && await Message.findOne({
     ...tenant, leadId: lead._id, providerMailbox: mailbox, threadId: message.threadId, channel: 'Email',
     direction: 'Inbound', inboxArchivedAt: null, gmailDuplicateOf: null,
-    $or: [{ gmailMessageId: message.inReplyTo }, { replyHeader: message.inReplyTo }]
+    $or: [{ gmailMessageId: parentHeader }, { replyHeader: parentHeader }]
   }).select('enquiryId supportTicketId')
   if (enquiryParent?.supportTicketId) return null
   const linkedVersion = directParent?.reservationWorkflowId && directParent.quotationId
@@ -54,7 +82,7 @@ export async function findQuotationReply(tenant, message, lead) {
   if (!selectors.length) return null
   const rows = await Message.find({ ...outScope, $or: selectors }).sort({ occurredAt: -1 }).limit(50).lean()
   if (!rows.length) return null
-  const direct = rows.filter(row => message.inReplyTo && [row.outboundHeader, row.gmailMessageId].includes(message.inReplyTo))
+  const direct = rows.filter(row => parentHeader && [row.outboundHeader, row.gmailMessageId].includes(parentHeader))
   const referencedRows = rows.filter(row => headers.some(header => [row.outboundHeader, row.gmailMessageId].includes(header)))
   const candidates = (direct.length ? direct : referencedRows.length ? referencedRows : rows).flatMap(row => quotes.filter(quote => row.quotationId
     ? quote._id.equals(row.quotationId)

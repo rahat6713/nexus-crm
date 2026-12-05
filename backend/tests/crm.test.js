@@ -68,6 +68,182 @@ run('CRM against the dedicated test database', () => {
     }
   })
 
+  test('uses only the current support cycle and acknowledges satisfaction without repeating old requests', async () => {
+    const tenant = { organizationId: organizations[0] }
+    const customerEmail = 'satisfaction-context@example.test'
+    const now = Date.now()
+    const ticket = await SupportTicket.create({ ...tenant, customerEmail, subject: 'Handover and payment', status: 'Closed',
+      resolvedAt: new Date(now - 4000), cycle: 1, cycleStartedAt: new Date(now - 8000),
+      description: 'Please submit documentation and payment before handover.' })
+    const base = { ...tenant, ticketId: ticket._id, sender: customerEmail, mailbox: 'desk@example.test' }
+    await SupportMail.create([
+      { ...base, providerId: 'satisfaction-old', occurredAt: new Date(now - 10000), body: ticket.description },
+      { ...base, providerId: 'satisfaction-good', occurredAt: new Date(now - 2000),
+        body: 'I am satisfied and everything is working now. Thank you!\n\nOn Monday the agent wrote:\n> Please send the receipt.' },
+      { ...base, providerId: 'satisfaction-staff', occurredAt: new Date(now - 1000), sender: base.mailbox, body: 'Please verify payment.' }
+    ])
+    const settings = { AI_PROVIDER: 'gemini', GEMINI_ORG_SLUG: prefix + '-real-estate',
+      GEMINI_MODEL: 'gemini-3.1-flash-lite', GEMINI_API_KEY: 'fixture-key', DEMO_MODE: 'false' }
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, env[key]]))
+    Object.assign(env, settings)
+    const mock = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No live provider calls'))
+    const assist = () => request(app).post('/api/v1/support/' + ticket.id + '/assist').set('Authorization', 'Bearer ' + tokens[0])
+    try {
+      const { body } = await assist().expect(200)
+      expect(body.data).toMatchObject({ intent: 'Resolution confirmed', response: expect.stringContaining('Thank you for confirming') })
+      expect([body.data.summary, body.data.action, body.data.response].join(' ')).not.toMatch(/document|payment|handover|receipt/i)
+      expect(mock).not.toHaveBeenCalled()
+      await SupportMail.create({ ...base, providerId: 'satisfaction-new-request', occurredAt: new Date(now),
+        body: 'Everything is working now, but can you check whether the access card is active?' })
+      mock.mockImplementationOnce(async (_url, options) => {
+        const facts = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text)
+        expect(facts.status).toBe('Closed')
+        expect(facts.latestCustomerRequest).toContain('access card')
+        expect(options.body).not.toContain('Please submit documentation')
+        return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+          intent: 'Access card enquiry', summary: 'The prior issue is addressed and the customer asks about the access card.',
+          category: 'General', priority: 'Normal', action: 'Check the access card record.', response: 'Thanks for the update. We’ll check the access card status.'
+        }) }] } }] })
+      })
+      await assist().expect(200).expect(result => expect(result.body.data.action).toContain('access card'))
+      expect(mock).toHaveBeenCalledTimes(1)
+      expect((await SupportTicket.findById(ticket._id)).status).toBe('Closed')
+    } finally {
+      mock.mockRestore()
+      for (const [key, value] of Object.entries(previous)) if (value === undefined) delete env[key]; else env[key] = value
+      await Promise.all([SupportMail.deleteMany({ ...tenant, ticketId: ticket._id }), SupportTicket.deleteOne({ ...tenant, _id: ticket._id })])
+    }
+  })
+
+  test('grounds appointment AI in current sale records and stops sales advice for Closed Won', async () => {
+    const tenant = { organizationId: organizations[0] }
+    const lead = await Lead.create({ ...tenant, name: 'Viewing after reservation', enquiries: [
+      { title: 'Linked villa', opportunity: { stage: 'Documentation' } },
+      { title: 'Another property', opportunity: { stage: 'Closed Won' } }
+    ] })
+    const enquiryId = lead.enquiries[0]._id
+    const product = await Product.create({ ...tenant, title: 'Linked villa', reference: 'VIEWING-CONTEXT-TEST' })
+    const quote = await Quotation.create({ ...tenant, leadId: lead._id, enquiryId, opportunityId: enquiryId, productId: product._id,
+      productTitle: product.title, status: 'Approved', revisionNumber: 2, acceptance: { messageId: new mongoose.Types.ObjectId() } })
+    await ReservationWorkflow.create({ ...tenant, leadId: lead._id, enquiryId, opportunityId: enquiryId, productId: product._id,
+      quotationId: quote._id, status: 'Approved', agreedAmountMinor: 100000, bookingMinor: 10000,
+      paymentAmountMinor: 10000, paymentReference: 'TEST-BOOKING', paymentStatus: 'Verified', currency: 'AED',
+      documentation: { startedAt: new Date(), balancePaidMinor: 90000, balanceVerifiedAt: new Date(),
+        finalApprovedAt: new Date(), checklist: [{ name: 'Identity document', required: true, status: 'Verified' }] } })
+    const appointment = await Appointment.create({ ...tenant, leadId: lead._id, enquiryId, opportunityId: enquiryId, active: false,
+      productId: product._id, employeeId: users[0], startsAt: new Date(), kind: 'Viewing', status: 'Completed' })
+    const settings = { AI_PROVIDER: 'gemini', GEMINI_ORG_SLUG: prefix + '-real-estate',
+      GEMINI_MODEL: 'gemini-3.1-flash-lite', GEMINI_API_KEY: 'fixture-key', DEMO_MODE: 'false' }
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, env[key]]))
+    Object.assign(env, settings)
+    const mock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, options) => {
+      const facts = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text)
+      expect(facts.progress).toMatchObject({ stage: 'Documentation', saleCompleted: false,
+        quotation: { status: 'Accepted', revision: 2 }, reservation: { status: 'Approved', bookingPaymentStatus: 'Verified',
+          balanceVerified: true, remainingBalanceMinor: 0 },
+        documentation: { finalApproved: true, outstandingMandatory: [] } })
+      expect(facts.historicalViewingFeedback.feedback).toContain('Liked the villa')
+      expect(facts.alternatives).toEqual([])
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
+        { text: JSON.stringify({ text: 'Documentation is approved and payments verified. Review the current sale status.' }) }
+      ] } }] })
+    })
+    const call = (method, path) => request(app)[method]('/api/v1/appointments/' + path).set('Authorization', 'Bearer ' + tokens[0])
+    const form = { feedback: 'Liked the villa and asked for another viewing.', interest: 'Interested', concerns: '', nextAction: 'Discuss booking' }
+    try {
+      await call('post', appointment.id + '/feedback-assistance').send(form).expect(200)
+        .expect(result => expect(result.body.data.draft).toContain('Documentation is approved'))
+      await Lead.updateOne({ ...tenant, _id: lead._id, 'enquiries._id': enquiryId },
+        { $set: { 'enquiries.$.opportunity.stage': 'Closed Won', 'enquiries.$.opportunity.sale': { quotationId: quote._id, completedAt: new Date() } } })
+      await call('post', appointment.id + '/feedback-assistance').send(form).expect(200)
+        .expect(result => expect(result.body.data).toMatchObject({ alternatives: [], draft: expect.stringContaining('No further sales follow-up') }))
+      await call('get', 'context?leadId=' + lead.id + '&enquiryId=' + enquiryId + '&rank=ai').expect(200)
+        .expect(result => expect(result.body.data.followUp).toContain('No further sales follow-up'))
+      expect(mock).toHaveBeenCalledTimes(1)
+    } finally {
+      mock.mockRestore()
+      for (const [key, value] of Object.entries(previous)) if (value === undefined) delete env[key]; else env[key] = value
+      await Promise.all([Appointment.deleteOne({ ...tenant, _id: appointment._id }), Quotation.deleteOne({ ...tenant, _id: quote._id }),
+        ReservationWorkflow.deleteMany({ ...tenant, quotationId: quote._id }), Product.deleteOne({ ...tenant, _id: product._id }),
+        Lead.deleteOne({ ...tenant, _id: lead._id })])
+    }
+  })
+
+  test('classifies hyphenated property listings and grounds viewing AI in the latest linked enquiry', async () => {
+    const tenant = { organizationId: organizations[0] }
+    const lead = await Lead.create({ ...tenant, name: 'Context fixture', enquiries: [
+      { title: 'Dubai Hills villa', propertyType: 'villa', location: 'Dubai Hills Estate', bedrooms: 3,
+        intent: 'Purchase', budget: 3500000 },
+      { title: 'Unrelated rental' }
+    ] })
+    const enquiryId = lead.enquiries[0]._id
+    const product = await Product.create({ ...tenant, title: '3-bedroom villa', location: 'Dubai Hills Estate, Dubai',
+      reference: 'AI-CONTEXT', price: 3200000, attributes: { purpose: 'For sale' } })
+    const base = { ...tenant, leadId: lead._id, channel: 'Email', simulated: false, direction: 'Inbound' }
+    await Message.create([
+      { ...base, enquiryId, eventId: 'context-first', occurredAt: new Date(Date.now() - 1000), body: 'I received your brochure.' },
+      { ...base, enquiryId, eventId: 'context-latest', occurredAt: new Date(), body: 'Could you clarify parking access?\n\nOn Monday the agent wrote:\n> QUOTED-ARCHIVE' },
+      { ...base, enquiryId: lead.enquiries[1]._id, eventId: 'context-other', occurredAt: new Date(), body: 'OTHER-ENQUIRY' }
+    ])
+    const settings = { AI_PROVIDER: 'gemini', GEMINI_ORG_SLUG: prefix + '-real-estate',
+      GEMINI_MODEL: 'gemini-3.1-flash-lite', GEMINI_API_KEY: 'fixture-key', DEMO_MODE: 'false' }
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, env[key]]))
+    const mock = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_url, options) => {
+      const payload = JSON.parse(options.body)
+      const facts = JSON.parse(payload.contents[0].parts[0].text)
+      const generated = facts.latestCustomerRequest
+        ? { text: 'The customer asked about parking access. Check access instructions before responding.' }
+        : { choice: '0' }
+      if (facts.latestCustomerRequest) {
+        expect(facts.latestCustomerRequest).toBe('Could you clarify parking access?')
+        expect(facts.priorCustomerRequests).toEqual(['I received your brochure.'])
+        expect(options.body).not.toMatch(/OTHER-ENQUIRY|QUOTED-ARCHIVE/)
+        expect(payload.systemInstruction.parts[0].text).toMatch(/latest unanswered/)
+      }
+      return Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(generated) }] } }] })
+    })
+    Object.assign(env, settings)
+    try {
+      const query = new URLSearchParams({ leadId: lead.id, enquiryId: String(enquiryId), rank: 'ai', search: product.reference })
+      const { body } = await request(app).get('/api/v1/appointments/context?' + query)
+        .set('Authorization', 'Bearer ' + tokens[0]).expect(200)
+      expect(body.data.products).toEqual([expect.objectContaining({ _id: product.id, warnings: [] })])
+      expect(body.data.followUp).toContain('parking access')
+      expect(mock).toHaveBeenCalledTimes(2)
+    } finally {
+      mock.mockRestore()
+      for (const [key, value] of Object.entries(previous)) if (value === undefined) delete env[key]; else env[key] = value
+      await Promise.all([Lead.deleteOne({ _id: lead._id }), Product.deleteOne({ _id: product._id }), Message.deleteMany({ ...tenant, leadId: lead._id })])
+    }
+  })
+
+  test('provides scoped notification context and separates dashboard demonstration revenue', async () => {
+    const tenant = { organizationId: organizations[0] }
+    const ticket = await SupportTicket.create({ ...tenant, customerName: 'SLA fixture', subject: 'Handover access', description: 'Access enquiry.' })
+    const due = new Date()
+    const { supportNotification } = await import('../src/services/supportWorkflow.js')
+    await supportNotification(tenant, ticket, users[0], 'Support escalation', 'response', due, due)
+    const get = (path, org = 0) => request(app).get('/api/v1' + path).set('Authorization', 'Bearer ' + tokens[org])
+    const listing = await Product.create({ ...tenant, reference: 'DEMO-CONTENT', title: 'Demonstration listing', fictional: true })
+    const sale = await Lead.create({ ...tenant, name: 'Demo revenue fixture', opportunity: { stage: 'Closed Won',
+      sale: { productId: listing._id, bookedTotalMinor: 123456, currency: 'EUR', paymentReference: 'DEMO-CONTENT', completedAt: due } } })
+    try {
+      const notifications = (await get('/notifications').expect(200)).body.data
+      expect(notifications.find(row => row.supportTicketId === ticket.id)).toMatchObject({
+        kind: 'Support escalation', startsAt: due.toISOString(), supportContext: { customerName: 'SLA fixture', subject: 'Handover access' }
+      })
+      expect((await get('/notifications', 1).expect(200)).body.data.some(row => row.supportTicketId === ticket.id)).toBe(false)
+      const dashboard = (await get('/dashboard').expect(200)).body.data
+      expect(dashboard.revenueBreakdown.find(row => row._id.currency === 'EUR')).toEqual({
+        _id: { currency: 'EUR', revenueType: 'Demonstration' }, count: 1, bookedTotalMinor: 123456
+      })
+      expect(dashboard.bookedSales.find(row => row._id === 'EUR')).toEqual({ _id: 'EUR', count: 1, bookedTotalMinor: 123456 })
+    } finally {
+      await Promise.all([SupportTicket.deleteOne({ _id: ticket._id }), Notification.deleteMany({ ...tenant, supportTicketId: ticket._id }),
+        Product.deleteOne({ _id: listing._id }), Lead.deleteOne({ _id: sale._id })])
+    }
+  })
+
   test('isolates tenants and converts a qualified lead once under concurrency', async () => {
     const lead = { name: 'Sample lead', email: 'Customer@Example.test', budget: 10000 }
     const asUser = (method, path, tenant = 0) => request(app)[method]('/api/v1' + path).set('Authorization', 'Bearer ' + tokens[tenant])
@@ -512,11 +688,16 @@ run('CRM against the dedicated test database', () => {
 
       const documentation = reservationPath + '/documentation'
       const close = '/sales/' + lead.id + '/complete'
-      const sale = { enquiryId: lead.enquiries[0].id, quotationId: revision._id, paymentReference: 'BALANCE-01', documentationReference: 'DOC-01' }
+      const sale = { enquiryId: lead.enquiries[0].id, quotationId: revision._id, paymentReference: 'BALANCE-01' }
       await call('post', close).send(sale).expect(409)
       await call('get', documentation, 1).expect(404)
       await call('post', documentation).send({ approved: true }).expect(204)
       await call('post', documentation).send({ approved: true }).expect(204)
+      const waiting = (await call('get', close + '?enquiryId=' + sale.enquiryId).expect(200)).body.data
+      expect(waiting).toMatchObject({ ready: false, paymentReference: '', documentationReference: '', remainingMinor: 314970000 })
+      expect(waiting.reasons).toEqual(expect.arrayContaining([
+        'Verify mandatory documents: Identity document.', 'Final documentation approval is required.'
+      ]))
       const initialDocs = (await call('get', documentation).expect(200)).body.data
       expect(initialDocs).toMatchObject({ started: true, remainingMinor: 314970000, ready: false,
         documentation: { checklist: [{ name: 'Identity document', required: true, status: 'Pending' }] } })
@@ -554,6 +735,30 @@ run('CRM against the dedicated test database', () => {
           { key: '0.3', name: 'Passport_Copy_DEMO.pdf', size: 155 }] })
       const documents = (await call('get', documentation).expect(200)).body.data
       expect(documents.submissions.map(row => row.messageId)).toContain(documentMail.id)
+      // Legacy manual Inbox replies kept the Gmail parent but dropped the CRM quotation.
+      const documentHeader = '<initial-documents@example.test>'
+      const manualHeader = '<manual-document-request@example.test>'
+      await Message.updateOne({ ...tenant, _id: documentMail._id }, { $set: { gmailMessageId: documentHeader } })
+      await Message.create({ ...tenant, leadId: lead._id, channel: 'Email', direction: 'Outbound',
+        simulated: false, eventId: 'manual-document-request', providerId: 'manual-document-request', deliveryStatus: 'Accepted',
+        recipients: [lead.email], providerMailbox: 'quote-desk@example.test', threadId: 'pdf-thread',
+        gmailMessageId: manualHeader, replyParentId: documentHeader, occurredAt: new Date(Date.now() + 5000),
+        body: 'Please share the signed SPA and final payment receipt.' })
+      const followUp = await Message.create({ ...tenant, leadId: lead._id, channel: 'Email', direction: 'Inbound',
+        simulated: false, eventId: 'manual-document-follow-up', senderAddress: lead.email, providerMailbox: 'quote-desk@example.test',
+        threadId: 'pdf-thread', inReplyTo: manualHeader, references: [manualHeader], occurredAt: new Date(Date.now() + 6000),
+        body: 'Please find attached the signed SPA and final payment receipt.',
+        attachments: [{ key: '0.1', name: 'Signed_SPA.pdf' }, { key: '0.2', name: 'Final_payment_receipt.pdf' }] })
+      const { findQuotationReply, linkQuotationReply } = await import('../src/services/negotiation.js')
+      for (let replay = 0; replay < 2; replay++) {
+        const recovered = (await call('get', documentation).expect(200)).body.data.submissions
+          .find(row => row.messageId === followUp.id)
+        expect(recovered.attachments.map(file => file.attachmentId)).toEqual([followUp.id + ':0.1', followUp.id + ':0.2'])
+      }
+      expect(await findQuotationReply(tenant, { ...followUp.toObject(), providerMailbox: 'other@example.test' }, lead)).toBeNull()
+      expect(await findQuotationReply(tenant, { ...followUp.toObject(), enquiryId: new mongoose.Types.ObjectId() }, lead)).toBeNull()
+      await linkQuotationReply(tenant, followUp, lead)
+      expect((await Message.findById(followUp._id)).quotationId.equals(revision._id)).toBe(true)
       const attachmentKey = documentMail.id + ':0.1'
       const attachments = documents.submissions.find(row => row.messageId === documentMail.id).attachments
       expect(attachments.map(row => row.attachmentId)).toEqual(['0.1', '0.2', '0.3'].map(part => documentMail.id + ':' + part))
@@ -641,7 +846,17 @@ run('CRM against the dedicated test database', () => {
 
       const saleConfirmation = revisionPath + '/sale-confirmation'
       await call('get', saleConfirmation).expect(409)
-      await call('post', close).send(sale).expect(200)
+      const preview = (await call('get', close + '?enquiryId=' + sale.enquiryId).expect(200)).body.data
+      expect(preview).toMatchObject({ quotation: { id: revision._id }, ready: true, remainingMinor: 0,
+        paymentReference: 'BALANCE-01', reasons: [] })
+      expect(preview.documentationReference).toMatch(/^DOC-/)
+      await call('get', close + '?enquiryId=' + sale.enquiryId, 1).expect(404)
+      await call('get', close + '?enquiryId=' + lead.enquiries[1].id).expect(200)
+        .expect(result => expect(result.body.data).toMatchObject({ ready: false, reasons: [expect.stringContaining('accepted quotation')] }))
+      await call('post', close).send({ ...sale, quotationId: created._id }).expect(409)
+      await call('post', close).send({ ...sale, paymentReference: 'INCORRECT' }).expect(409)
+      await call('post', close).send({ ...sale, documentationReference: 'INCORRECT' }).expect(409)
+      await call('post', close).send({ ...sale, documentationReference: preview.documentationReference }).expect(200)
       await call('get', saleConfirmation, 1).expect(404)
       const saleDraft = (await call('get', saleConfirmation).expect(200)).body.data.body
       expect(saleDraft).toContain('DEMONSTRATION TRANSACTION')
@@ -649,7 +864,7 @@ run('CRM against the dedicated test database', () => {
       expect(saleDraft).toMatch(/Verified booking payment: .*50,000.00 · DEMO-PAY-1001/u)
       expect(saleDraft).toMatch(/Verified balance payment: .*3,149,700.00 · BALANCE-01/u)
       expect(saleDraft).toMatch(/Outstanding balance: .*0.00/u)
-      expect(saleDraft).toContain('Documentation approved · DOC-01')
+      expect(saleDraft).toContain('Documentation approved · ' + preview.documentationReference)
       await call('post', saleConfirmation).send({}).expect(400)
       await call('post', revisionPath + '/revisions').send({ approved: true }).expect(409)
       await call('post', '/quotations/' + created._id + '/revisions').send({ approved: true }).expect(409)
@@ -688,9 +903,18 @@ run('CRM against the dedicated test database', () => {
       expect(latestQuotes.some(row => row._id === created._id)).toBe(false)
       expect(google).toHaveBeenCalledTimes(8)
 
-
-
-
+      await Message.updateOne({ ...tenant, _id: documentMail._id }, { $set: { occurredAt: new Date(Date.now() + 60000) } })
+      google.mockImplementationOnce(async (url, options) => {
+        expect(url).toMatch(/messages\/send$/)
+        const payload = JSON.parse(options.body)
+        expect(payload.threadId).toBe('pdf-thread')
+        expect(Buffer.from(payload.raw, 'base64url').toString()).toContain('In-Reply-To: ' + documentHeader)
+        return Response.json({ id: 'manual-inbox-document-reply', threadId: 'pdf-thread' })
+      })
+      await call('post', '/inbox/reply').send({ channel: 'Email', leadId: lead.id, eventId: randomUUID(),
+        threadId: 'pdf-thread', body: 'Thank you for the documents.' }).expect(200)
+        .expect(result => expect(result.body.data).toMatchObject({ quotationId: revision._id,
+          enquiryId: input.enquiryId, opportunityId: input.enquiryId, gmailNegotiationReply: true }))
     } finally {
       google.mockRestore()
       if (connection) {
@@ -799,14 +1023,34 @@ run('CRM against the dedicated test database', () => {
       currency: 'AED', validUntil: new Date(Date.now() + 86400000), amounts: { total: 950001 }
     })
     const path = `/sales/${lead.id}/complete`
-    const details = { quotationId: quote.id, paymentReference: 'PAY-001', documentationReference: 'DOC-001' }
+    const details = { quotationId: quote.id }
     await asUser(path, 1).send(details).expect(404)
     await asUser(path).send(details).expect(409)
     expect((await Lead.findById(lead.id)).opportunity.stage).toBe('Documentation')
     await asUser(`/products/${product.id}/reservation`).send({ leadId: lead.id, hours: 24 }).expect(201)
+    await asUser(path).send(details).expect(409)
+    const tenant = { organizationId: organizations[0] }
+    const at = new Date()
+    const expiresAt = new Date(Date.now() + 86400000)
+    await Quotation.updateOne({ ...tenant, _id: quote.id }, { $set: { acceptance: {
+      messageId: new mongoose.Types.ObjectId(), amountMinor: 950001, at
+    } } })
+    const org = await Organization.findById(tenant.organizationId)
+    const { configuredDocumentation } = await import('../src/services/reservations.js')
+    const checklist = configuredDocumentation(org.reservationSettings).map(item => ({ ...item, status: 'Verified' }))
+    const workflow = await ReservationWorkflow.create({ ...tenant, leadId: lead.id, productId: product.id,
+      opportunityId: lead.id, quotationId: quote.id, status: 'Approved', agreedAmountMinor: 950001, expiresAt,
+      bookingMinor: 950001, paymentAmountMinor: 950001, paymentStatus: 'Verified', paymentReference: 'PAY-001',
+      documentation: { startedAt: at, finalApprovedAt: at, finalApprovedBy: users[0], checklist } })
+    await Product.updateOne({ ...tenant, _id: product.id }, { $set: { 'reservation.workflowId': workflow._id } })
+    const successor = await Quotation.create({ ...tenant, leadId: lead.id, productId: product.id, status: 'Approved',
+      originalQuotationId: quote._id, revisesId: quote._id, revisionNumber: 1 })
+    await asUser(path).send(details).expect(409)
+    await Quotation.updateOne({ ...tenant, _id: successor._id }, { $set: { status: 'Rejected' } })
     await Promise.all([asUser(path).send(details).expect(200), asUser(path).send(details).expect(200)])
     const completed = (await Lead.findById(lead.id)).opportunity
     expect(completed.history).toHaveLength(1)
+    expect((await Lead.findById(lead.id)).activities.filter(item => item.kind === 'Sale')).toHaveLength(1)
     expect(completed.sale.completedAt).toBeInstanceOf(Date)
     expect(completed.sale.bookedTotalMinor).toBe(950001)
     expect((await Product.findById(product.id)).status).toBe('Sold')
