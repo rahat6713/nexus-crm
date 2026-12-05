@@ -1,0 +1,37 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      RUN_MONGODB_TESTS: 'true'
+      RUN_TRANSACTION_TESTS: 'true'
+      MONGODB_TEST_URI: mongodb://127.0.0.1:27017/nexus_crm_test?directConnection=true
+      NEXUS_E2E_URI: mongodb://127.0.0.1:27017/nexus_crm_test?directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Start isolated MongoDB replica set
+        run: |
+          docker run --rm -d --name nexus-ci -p 127.0.0.1:27017:27017 --tmpfs /data/db mongo:8.0 --replSet nexus-test --bind_ip_all
+          for attempt in {1..30}; do
+            if docker exec nexus-ci mongosh --quiet --eval 'rs.initiate({_id:"nexus-test",members:[{_id:0,host:"localhost:27017"}]})'; then
+              break
+            fi
+            sleep 1
+          done
+          for attempt in {1..30}; do
+            if docker exec nexus-ci mongosh --quiet --eval 'if (!db.hello().isWritablePrimary) quit(1)'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: npm run test:e2e

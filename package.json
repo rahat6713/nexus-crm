@@ -1,0 +1,26 @@
+{
+  "name": "nexus-crm",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k 'npm run dev -w backend' 'npm run dev -w frontend'",
+    "seed": "npm run seed -w backend",
+    "build": "npm run build -w frontend",
+    "test": "npm test -w backend",
+    "setup:env": "node backend/scripts/setup-env.js",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "concurrently": "^9.0.0"
+  },
+  "version": "0.1.0",
+  "overrides": {
+    "engine.io-client": {
+      "ws": "8.23.1"
+    }
+  }
+}
