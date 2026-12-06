@@ -40,6 +40,7 @@ app.use(['/webhooks', '/api/integrations', '/api/v1/integrations'], (_req, res, 
 app.use('/webhooks', webhooks)
 app.use(express.json({ limit: '64kb' }))
 app.get(['/health', '/health/live'], (_req, res) => res.json({ status: 'ok' }))
+// Render uses this endpoint to check whether MongoDB is ready.
 app.get('/health/ready', (_req, res) => {
   const ready = mongoose.connection.readyState === 1
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable' })
