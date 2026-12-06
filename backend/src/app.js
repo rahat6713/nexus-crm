@@ -19,16 +19,22 @@ import { automation } from './routes/automation.js'
 import { search } from './routes/search.js'
 import { reports } from './routes/reports.js'
 import { gmailOAuth } from './routes/gmailOAuth.js'
+import { authenticate } from './middleware/auth.js'
 import { auth } from './routes/auth.js'
 import { leadDetails } from './routes/leadDetails.js'
 import { crm } from './routes/crm.js'
 
 export const app = express()
 app.disable('x-powered-by')
+if (env.PUBLIC_DEMO === 'true' && env.NODE_ENV === 'production') app.set('trust proxy', 1)
 app.use(helmet(), cors({ origin: env.FRONTEND_URL || 'http://localhost:5173', credentials: true }))
 app.use((req, res, next) => {
   req.requestId = randomUUID()
   res.set('x-request-id', req.requestId)
+  next()
+})
+app.use(['/webhooks', '/api/integrations', '/api/v1/integrations'], (_req, res, next) => {
+  if (env.PUBLIC_DEMO === 'true') return res.status(404).json({ error: 'Integrations are disabled in the public demo' })
   next()
 })
 app.use('/webhooks', webhooks)
@@ -45,6 +51,22 @@ app.use('/api/integrations/gmail', (req, res, next) => {
 })
 app.use('/api/v1/integrations/gmail', gmailOAuth)
 app.use('/api/v1/auth', auth)
+const demoWrites = rateLimit({ windowMs: 60 * 60_000, limit: 100,
+  keyGenerator: req => String(req.user.organizationId), message: { error: 'This demo workspace has reached its write limit' } })
+const demoFiles = rateLimit({ windowMs: 60 * 60_000, limit: 6,
+  keyGenerator: req => String(req.user.organizationId), message: { error: 'This demo workspace has reached its upload limit' } })
+app.use('/api/v1', (req, res, next) => {
+  if (env.PUBLIC_DEMO !== 'true') return next()
+  res.set('Cache-Control', 'private, no-store')
+  if (req.path.startsWith('/inbox/gmail/') || req.path.includes('/gmail-delivery')) {
+    return res.status(404).json({ error: 'Gmail is disabled in the public demo' })
+  }
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
+  return authenticate(req, res, () => demoWrites(req, res, () => {
+    if (req.is('multipart/form-data')) return demoFiles(req, res, next)
+    next()
+  }))
+})
 app.use('/api/v1/appointments', appointments)
 app.use('/api/v1/quotations', quotations)
 app.use('/api/v1/inbox', inbox)
@@ -62,7 +84,7 @@ app.use((error, req, res, next) => {
   if (res.headersSent) return next(error)
   if (error.name === 'MulterError') {
     const tooLarge = error.code === 'LIMIT_FILE_SIZE'
-    return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'Attachment exceeds the 5 MiB upload limit' : 'Invalid attachment upload' })
+    return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? (env.PUBLIC_DEMO === 'true' ? 'Demo attachments are limited to 256 KiB' : 'Attachment exceeds the 5 MiB upload limit') : 'Invalid attachment upload' })
   }
   if (error instanceof ProviderError) return res.status(error.status).json({ error: error.message })
   if (error instanceof ZodError) return res.status(400).json({ error: error.issues[0].message })

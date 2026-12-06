@@ -1,0 +1,30 @@
+# API, verification and hosting
+
+The API prefix is `/api/v1`. Requests use a bearer access token except sign-in, session refresh and health checks. Organization IDs are derived from the session.
+
+| Surface | Representative routes |
+| --- | --- |
+| Session | `POST /auth/login`, `/auth/demo`, `/auth/refresh`, `/auth/logout` |
+| Sales | `GET /dashboard`, `/leads`, `/pipeline`, `/products` |
+| Viewings and quotes | `/appointments`, `/quotations`, `/quotations/:id/pdf` |
+| Reservation and closure | `/quotations/:id/reservation`, `/quotations/:id/reservation/documentation`, `/sales/:id/complete` |
+| Communication and operations | `/inbox/conversations`, `/support`, `/notifications`, `/reports/activity`, `/search`, `/automation`, `/assistant/recommendations` |
+
+## Local checks
+
+```sh
+npm test
+npm run build
+```
+
+Run database-backed tests with `RUN_MONGODB_TESTS=true`, `RUN_TRANSACTION_TESTS=true` and a disposable replica-set URI in `MONGODB_TEST_URI`. Use the dedicated `nexus_crm_test` database. For browser checks set `NEXUS_E2E_URI` to the same kind of disposable database and run `npm run test:e2e`. Playwright uses mocked providers. Set `NEXUS_BROWSER_PATH` to use an installed Chromium executable.
+
+## Public demo target
+
+- Build the Vite frontend from the repository root with `npm ci` and `npm run build`. Publish `frontend/dist`. The Vercel API rewrite keeps the refresh cookie first-party; the browser uses the Render HTTPS origin for Socket.IO.
+- Run the API on Render using `npm ci` and `npm run start -w backend`. Use `/health/ready` as the readiness check. Render supplies `PORT`; the API handles shutdown signals.
+- Use `NODE_ENV=production`, `PUBLIC_DEMO=true`, `DEMO_MODE=true`, all four mock provider settings, a restricted `MONGODB_URI` for `nexus_crm_demo`, fresh distinct JWT secrets, and the actual HTTPS frontend and backend origins. Keep all provider credentials unset. See the example files for accepted variables.
+- Allowlist only existing approved addresses and the selected Render region’s published egress ranges in Atlas. The database user has access only to the demo database. Never copy the private database or local environment file.
+- Use a Vercel Hobby project, Render Free web service and Atlas M0. Background schedules run only while Render is awake. On startup, expired demonstration workspaces are eligible for cleanup.
+
+After deployment, check health, direct-route navigation, fresh-browser demo sign-in, isolation between two sessions, mocked communications, and the absence of private data. Do not register public Gmail, Meta or Twilio webhooks.

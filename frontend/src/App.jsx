@@ -25,6 +25,18 @@ const sales = ['organization-admin', 'sales-manager', 'salesperson']
 function Login({ onLogin }) {
   const { register, handleSubmit, formState } = useForm()
   const [error, setError] = useState('')
+  const [demoPending, setDemoPending] = useState(false)
+  const publicDemo = import.meta.env.VITE_PUBLIC_DEMO === 'true'
+  async function startDemo() {
+    setError('')
+    setDemoPending(true)
+    try {
+      const { data } = await api.post('/auth/demo', {}, { timeout: 100000 })
+      setToken(data.data.accessToken)
+      onLogin(data.data.user)
+    } catch (failure) { setError(errorMessage(failure)) }
+    finally { setDemoPending(false) }
+  }
   async function submit({ identifier, password }) {
     setError('')
     try {
@@ -40,7 +52,13 @@ function Login({ onLogin }) {
       <label>Email or username<input type="text" required autoComplete="username" {...register('identifier')} /></label>
       <label>Password<input type="password" required autoComplete="current-password" {...register('password')} /></label>
       {error && <p role="alert" className="error">{error}</p>}
-      <button className="primary" disabled={formState.isSubmitting}>{formState.isSubmitting ? 'Signing in…' : 'Sign in'}</button>
+      <button className="primary" disabled={formState.isSubmitting || demoPending}>{formState.isSubmitting ? 'Signing in…' : 'Sign in'}</button>
+      {publicDemo && <>
+        <button type="button" className="secondary" disabled={demoPending || formState.isSubmitting} onClick={startDemo}>
+          {demoPending ? 'Preparing demo workspace…' : 'Explore Live Demo'}
+        </button>
+        <small className="muted">Fictional records and simulated communications. The first visit may take a moment.</small>
+      </>}
     </form></section>
   </main>
 }
@@ -89,6 +107,7 @@ export default function App() {
     <SidebarNavigation items={[...navigation.primary, ...navigation.secondary]} organization={user.organization.name} />
     <div className="workspace">
       <main className="content">
+        {user.demo && <p className="muted" role="status">Public demo · Fictional records, simulated payments, communications and AI</p>}
         {logoutError && <p role="alert" className="error">{logoutError}</p>}
         <Routes>
           <Route path="/" element={canSell ? <Dashboard user={user} icon={ChartNoAxesCombined} /> : <Navigate to="/catalog" replace />} />

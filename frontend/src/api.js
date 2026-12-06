@@ -11,7 +11,7 @@ export function setToken(token) {
 }
 let pendingRefresh
 export function refreshSession() {
-  pendingRefresh ??= api.post('/auth/refresh').then(({ data }) => {
+  pendingRefresh ??= api.post('/auth/refresh', undefined, { timeout: import.meta.env.VITE_PUBLIC_DEMO === 'true' ? 100000 : 10000 }).then(({ data }) => {
     setToken(data.data.accessToken)
     return data.data.user
   }).finally(() => { pendingRefresh = undefined })
@@ -19,7 +19,7 @@ export function refreshSession() {
 }
 api.interceptors.response.use(undefined, async error => {
   const request = error.config
-  if (!request || error.response?.status !== 401 || ['/auth/login', '/auth/refresh'].includes(request.url) || request.retried) throw error
+  if (!request || error.response?.status !== 401 || ['/auth/login', '/auth/refresh', '/auth/demo'].includes(request.url) || request.retried) throw error
   request.retried = true
   try {
     await refreshSession()

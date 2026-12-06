@@ -11,7 +11,7 @@ export function useGmailUpdates(onChange) {
       clearTimeout(pending)
       pending = setTimeout(() => { if (!disposed) onChange() }, 100)
     }
-    const origin = new URL(api.defaults.baseURL, window.location.origin).origin
+    const origin = new URL(import.meta.env.VITE_SOCKET_URL || api.defaults.baseURL, window.location.origin).origin
     const socket = io(origin, {
       autoConnect: false,
       auth: done => done({ token: api.defaults.headers.common.Authorization?.replace(/^Bearer /, '') })

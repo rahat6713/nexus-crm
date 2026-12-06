@@ -4,16 +4,21 @@ const { Schema } = mongoose
 const objectId = Schema.Types.ObjectId
 const tenant = { type: objectId, required: true, index: true }
 const schema = fields => new Schema(fields, { timestamps: true })
-export const Organization = mongoose.model('Organization', schema({
+const organizations = schema({
   slug: { type: String, unique: true },
   name: String,
+  demoSlot: Number,
+  demoExpiresAt: Date,
   industry: { type: String, enum: ['real-estate', 'automotive'] },
   currency: { type: String, default: 'AED' },
   timezone: { type: String, default: 'Asia/Dubai' },
   reservationSettings: { documents: [String], instructions: String, checklist: [{ name: String, required: Boolean }] },
   supportSettings: { autoAssign: Boolean, responseHours: Number, resolutionHours: Number, reminderHours: Number },
   quotationDefaults: { taxBps: Number, validityDays: Number, paymentTerms: String, terms: String }
-}))
+})
+organizations.index({ demoSlot: 1 }, { unique: true, partialFilterExpression: { demoSlot: { $type: 'number' } } })
+organizations.index({ demoExpiresAt: 1 })
+export const Organization = mongoose.model('Organization', organizations)
 export const roles = ['super-admin', 'organization-admin', 'sales-manager', 'salesperson', 'support-agent', 'customer']
 export const User = mongoose.model('User', schema({
   organizationId: tenant,

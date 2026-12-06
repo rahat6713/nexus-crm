@@ -1,3 +1,4 @@
+import { env } from '../config/env.js'
 import { propertyEnquiryEvidence } from './leadEnquiries.js'
 import { Message, Quotation } from '../models/index.js'
 import { quotationReference } from './quotationDocument.js'
@@ -9,7 +10,9 @@ export function matchesLegacyQuote(row, quote) {
 }
 
 export async function findQuotationReply(tenant, message, lead, depth = 0) {
-  if (depth >= 12 || message.simulated || message.supportTicketId || message.gmailAutomated || message.direction !== 'Inbound' || message.channel !== 'Email' ||
+  const simulator = env.PUBLIC_DEMO === 'true' && message.simulated === true &&
+    message.providerMailbox === 'sales@nexus-demo.example' && message.threadId?.startsWith('demo-quotation-')
+  if (depth >= 12 || (message.simulated && !simulator) || message.supportTicketId || message.gmailAutomated || message.direction !== 'Inbound' || message.channel !== 'Email' ||
       !lead.email || (message.senderAddress || message.sender)?.toLowerCase() !== lead.email.toLowerCase()) return null
   if (propertyEnquiryEvidence(message)?.fresh) return null
   const { reply } = splitEmailReply(message.body)
@@ -19,8 +22,8 @@ export async function findQuotationReply(tenant, message, lead, depth = 0) {
   const parentHeader = message.inReplyTo || message.replyParentId
   const headers = [parentHeader, ...(message.references || [])].filter(Boolean)
   const sentScope = { ...tenant, leadId: lead._id, providerMailbox: mailbox,
-    channel: 'Email', direction: 'Outbound', simulated: false, recipients: lead.email.toLowerCase(),
-    providerId: { $type: 'string' }, deliveryStatus: { $in: ['Accepted', 'Delivered'] }, gmailDuplicateOf: null, inboxArchivedAt: null,
+    channel: 'Email', direction: 'Outbound', simulated: simulator, recipients: lead.email.toLowerCase(),
+    providerId: { $type: 'string' }, deliveryStatus: { $in: simulator ? ['Simulated'] : ['Accepted', 'Delivered'] }, gmailDuplicateOf: null, inboxArchivedAt: null,
     ...(message.occurredAt ? { occurredAt: { $lte: message.occurredAt } } : {}) }
   const { deliveryStatus, providerId, ...parentScope } = sentScope
   const threadScope = message.threadId ? { threadId: message.threadId } : {}

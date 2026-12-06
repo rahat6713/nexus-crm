@@ -1,3 +1,4 @@
+import { env } from '../config/env.js'
 import multer from 'multer'
 import { safeAttachmentName } from '../../../shared/attachmentName.mjs'
 export { safeAttachmentName } from '../../../shared/attachmentName.mjs'
@@ -67,7 +68,8 @@ export function validateAttachment(bytes, filename, declaredType, allowed = Obje
 }
 
 export function attachmentUpload(field, fields, allowed) {
-  const upload = multer({ limits: { files: 1, fileSize: emailAttachmentLimit + 1, fields, fieldSize: 8192, parts: fields + 2 } }).single(field)
+  const fileSize = env.PUBLIC_DEMO === 'true' ? 256 * 1024 : emailAttachmentLimit + 1
+  const upload = multer({ limits: { files: 1, fileSize, fields, fieldSize: 8192, parts: fields + 2 } }).single(field)
   return (req, res, next) => upload(req, res, error => {
     if (error || !req.file) return next(error)
     try {

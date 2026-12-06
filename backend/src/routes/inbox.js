@@ -70,7 +70,7 @@ inbox.get('/providers', async (req, res) => {
   const gmail = await gmailConnectionStatus(req.tenant, org?.slug)
   res.json({ data: {
     ...(['connected', 'environment'].includes(gmail.status) ? { automaticGmail: await gmailAutomaticStatus(req.tenant, gmail.email) } : {}),
-    simulationEnabled: env.DEMO_MODE === 'true' && env.NODE_ENV !== 'production',
+    simulationEnabled: env.DEMO_MODE === 'true' && (env.NODE_ENV !== 'production' || env.PUBLIC_DEMO === 'true'),
     channels: Object.keys(channelModes).map(channel => ({ channel, mode: modeFor(channel), live: channel === 'Email' ? ['connected', 'environment'].includes(gmail.status) : allowed && modeFor(channel) === channelModes[channel][1] && providerSettings[channel].every(key => Boolean(env[key]?.trim())) }))
   } })
 })
@@ -202,7 +202,7 @@ inbox.get('/email-template', async (req, res) => {
 })
 
 inbox.post('/simulate', authorize(...managers), async (req, res) => {
-  if (env.DEMO_MODE !== 'true' || env.NODE_ENV === 'production') return res.status(403).json({ error: 'Demo mode is disabled' })
+  if (env.DEMO_MODE !== 'true' || (env.NODE_ENV === 'production' && env.PUBLIC_DEMO !== 'true')) return res.status(403).json({ error: 'Demo mode is disabled' })
   const { eventId, channel, body, customer, address } = intake.parse(req.body)
   if (!requireMock(channel, res)) return
   const data = await captureEnquiry(req.tenant, { channel, address, customer, body, eventId: 'in:' + eventId, simulated: true })

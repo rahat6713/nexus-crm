@@ -7,3 +7,10 @@ coverage/
 playwright-report/
 
 test-results/
+
+.vercel/
+.render/
+*.pem
+*.key
+*.log
+playwright/.auth/
