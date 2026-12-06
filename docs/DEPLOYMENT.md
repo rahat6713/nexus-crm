@@ -27,6 +27,12 @@ Run database-backed tests with `RUN_MONGODB_TESTS=true`, `RUN_TRANSACTION_TESTS=
 
 Each visitor receives a fictional sales-manager workspace and a 45-minute maximum session. A rotating HTTP-only refresh cookie stays first-party through the Vercel API rewrite. The API limits login bursts, active workspaces, writes and attachments. The dedicated Atlas M0 project allows only the Render service’s verified egress ranges. The Atlas runtime identity has read/write access to the demo database on that cluster only. Public AI recommendations use the mock provider, with zero requests to paid or live models.
 
+## Deployment sources
+
+Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production branch and the repository root as the build directory. Its production settings use the public proxy path, Render Socket.IO origin and public demo flag.
+
+The Render service tracks `main`. Check the deployment event’s trigger when verifying automatic delivery: a service created from a public repository URL requires a connected Git provider for native commit-triggered deployments.
+
 ## Reproducing the public demo
 
 - Build the Vite frontend from the repository root with `npm ci` and `npm run build`. Publish `frontend/dist`. The Vercel API rewrite keeps the refresh cookie first-party; the browser uses the Render HTTPS origin for Socket.IO.
