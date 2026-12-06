@@ -6,7 +6,11 @@ Built with React, Vite, Express, Node.js, MongoDB Atlas, Mongoose, Socket.IO, Zo
 
 ## Portfolio demo
 
-Select **Explore Live Demo** on the sign-in screen when public demo mode is enabled. The demo creates a short-lived fictional workspace for your browser. Explore the pipeline, property records and support queue, or simulate an enquiry in Unified Inbox. Demo payments, communications and AI recommendations are simulated. Use example data only.
+Open the [live Nexus CRM demo](https://nexus-crm-three-delta.vercel.app/) and select **Explore Live Demo** on the sign-in screen. No account or credentials are required. The demo creates a short-lived fictional workspace for your browser. Explore the pipeline, property records and support queue, or simulate an enquiry in Unified Inbox. Demo payments, communications and AI recommendations are simulated. Use example data only. Workspaces expire after 45 minutes.
+
+[Source repository](https://github.com/rahat6713/nexus-crm) · [API readiness](https://nexus-crm-api-eack.onrender.com/health/ready)
+
+![Nexus CRM demo dashboard with fictional leads and demonstration revenue](docs/demo-dashboard.jpg)
 
 ## What you can explore
 
@@ -36,5 +40,6 @@ Open `http://localhost:5173`. Local seed accounts use example domains and the ge
 - [Architecture and workflow](docs/ARCHITECTURE.md)
 - [API, local testing and deployment](docs/DEPLOYMENT.md)
 - [Private integrations](docs/INTEGRATIONS.md)
+- [Implementation and verification status](docs/IMPLEMENTATION_STATUS.md)
 
 The free hosting target is a portfolio demonstration. Render can sleep when idle, and the first request may take longer. Demo records expire, and a restricted Atlas identity is separate from the private development connection.

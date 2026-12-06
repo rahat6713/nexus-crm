@@ -19,7 +19,15 @@ npm run build
 
 Run database-backed tests with `RUN_MONGODB_TESTS=true`, `RUN_TRANSACTION_TESTS=true` and a disposable replica-set URI in `MONGODB_TEST_URI`. Use the dedicated `nexus_crm_test` database. For browser checks set `NEXUS_E2E_URI` to the same kind of disposable database and run `npm run test:e2e`. Playwright uses mocked providers. Set `NEXUS_BROWSER_PATH` to use an installed Chromium executable.
 
-## Public demo target
+## Verified public deployment
+
+- [Frontend on Vercel Hobby](https://nexus-crm-three-delta.vercel.app/)
+- [Backend readiness on Render Free](https://nexus-crm-api-eack.onrender.com/health/ready)
+- [Public source and CI](https://github.com/rahat6713/nexus-crm)
+
+Each visitor receives a fictional sales-manager workspace and a 45-minute maximum session. A rotating HTTP-only refresh cookie stays first-party through the Vercel API rewrite. The API limits login bursts, active workspaces, writes and attachments. The dedicated Atlas M0 project allows only the Render service’s verified egress ranges. The Atlas runtime identity has read/write access to the demo database on that cluster only. Public AI recommendations use the mock provider, with zero requests to paid or live models.
+
+## Reproducing the public demo
 
 - Build the Vite frontend from the repository root with `npm ci` and `npm run build`. Publish `frontend/dist`. The Vercel API rewrite keeps the refresh cookie first-party; the browser uses the Render HTTPS origin for Socket.IO.
 - Run the API on Render using `npm ci` and `npm run start -w backend`. Use `/health/ready` as the readiness check. Render supplies `PORT`; the API handles shutdown signals.
