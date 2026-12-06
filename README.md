@@ -6,7 +6,7 @@ Built with React, Vite, Express, Node.js, MongoDB Atlas, Mongoose, Socket.IO, Zo
 
 ## Portfolio demo
 
-Open the [live Nexus CRM demo](https://nexus-crm-three-delta.vercel.app/) and select **Explore Live Demo** on the sign-in screen. No account or credentials are required. The demo creates a short-lived fictional workspace for your browser. Explore the pipeline, property records and support queue, or simulate an enquiry in Unified Inbox. Demo payments, communications and AI recommendations are simulated. Use example data only. Workspaces expire after 45 minutes.
+Open the [live Nexus CRM demo](https://nexuscrm-demo.vercel.app/) and select **Explore Live Demo** on the sign-in screen. No account or credentials are required. The demo creates a short-lived fictional workspace for your browser. Explore the pipeline, property records and support queue, or simulate an enquiry in Unified Inbox. Demo payments, communications and AI recommendations are simulated. Use example data only. Workspaces expire after 45 minutes.
 
 [Source repository](https://github.com/rahat6713/nexus-crm) · [API readiness](https://nexus-crm-api-eack.onrender.com/health/ready)
 

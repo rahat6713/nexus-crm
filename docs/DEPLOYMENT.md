@@ -21,7 +21,7 @@ Run database-backed tests with `RUN_MONGODB_TESTS=true`, `RUN_TRANSACTION_TESTS=
 
 ## Verified public deployment
 
-- [Frontend on Vercel Hobby](https://nexus-crm-three-delta.vercel.app/)
+- [Frontend on Vercel Hobby](https://nexuscrm-demo.vercel.app/)
 - [Backend readiness on Render Free](https://nexus-crm-api-eack.onrender.com/health/ready)
 - [Public source and CI](https://github.com/rahat6713/nexus-crm)
 
