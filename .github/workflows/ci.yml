@@ -34,4 +34,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install chromium
-      - run: npm run test:e2e
+      # Each shard starts fresh test servers so unrelated sign-ins do not share an auth rate-limit window.
+      - name: Chromium tests (shard 1 of 2)
+        run: npm run test:e2e -- --fully-parallel --shard=1/2
+      - name: Chromium tests (shard 2 of 2)
+        run: npm run test:e2e -- --fully-parallel --shard=2/2
