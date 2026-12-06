@@ -31,7 +31,9 @@ Each visitor receives a fictional sales-manager workspace and a 45-minute maximu
 
 Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production branch and the repository root as the build directory. Its production settings use the public proxy path, Render Socket.IO origin and public demo flag.
 
-The Render service tracks `main`. Check the deployment event’s trigger when verifying automatic delivery: a service created from a public repository URL requires a connected Git provider for native commit-triggered deployments.
+Vercel automatically built and promoted commit `c16fad6` from GitHub `main` to the public production domain.
+
+The Render dashboard shows `rahat6713/nexus-crm`, branch `main`, and Auto-Deploy set to **On Commit**. The latest live Render deployment in the history checked before this documentation push was API-triggered. To verify automatic deployment, match the pushed commit SHA to a commit-triggered event in Render and confirm it reaches **Live**.
 
 ## Reproducing the public demo
 
