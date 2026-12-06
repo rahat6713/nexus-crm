@@ -29,7 +29,7 @@ Each visitor receives a fictional sales-manager workspace and a 45-minute maximu
 
 ## Deployment sources
 
-Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production branch and the repository root as the build directory. Its production settings use the public proxy path, Render Socket.IO origin and public demo flag.
+Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production branch and the repository root as the build directory. Its production settings use the public proxy path, Render Socket.IO origin and public demo flag. The frontend origin on Render is `https://nexuscrm-demo.vercel.app`. It controls CORS, Socket.IO, and demo sign-in. Vercel routes the former public domain to the new domain with a permanent redirect that preserves paths and query strings.
 
 Vercel automatically built and promoted GitHub `main` to the public production domain. The backend-only verification commit `70e83b2` also reached **Ready** on Vercel from Git.
 
