@@ -33,9 +33,9 @@ Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production bran
 
 Vercel automatically built and promoted GitHub `main` to the public production domain. The backend-only verification commit `70e83b2` also reached **Ready** on Vercel from Git.
 
-Render reports `rahat6713/nexus-crm`, branch `main`, the repository root as its build directory, and Auto-Deploy set to **On Commit**. Its service API did not expose include or ignore path rules. A push that changed only a comment in `backend/src/app.js` (`70e83b2`) produced no Render deploy or skip event during verification. Render continued serving the API-triggered deployment of `89f67d8`, and its readiness endpoint returned HTTP 200 with `status: ready`.
+Render uses the GitHub App connection for `rahat6713/nexus-crm`, tracks `main`, and is set to **On Commit**. The service builds from the repository root with no included or ignored path filters. The earlier missed deployments occurred while the Render GitHub App was authorized for another repository only. Repository access now includes Nexus CRM.
 
-Render automatic deployment remains unverified. Check **Settings → Build & Deploy → Build Filters** for rules covering `backend/src/app.js`, then check the existing Render GitHub App's repository access and the service's Git credentials. If those settings already cover this repository and path, provide Render support with the service ID and commit SHA to trace receipt of the GitHub push event.
+Verify a release by matching the same commit SHA in [Render Events](https://dashboard.render.com/web/srv-dcagt4h7lnhs73bgjm8g/events), [Vercel Deployments](https://vercel.com/rahat-1733/nexus-crm/deployments), and [GitHub Actions](https://github.com/rahat6713/nexus-crm/actions/workflows/ci.yml?query=branch%3Amain). Render should show a Git-triggered deployment in **Live**, Vercel a Git-triggered production deployment in **Ready** assigned to the public domain, and CI a successful run. Confirm the [backend readiness endpoint](https://nexus-crm-api-eack.onrender.com/health/ready) returns HTTP 200 with `status: ready`.
 
 ## Reproducing the public demo
 
