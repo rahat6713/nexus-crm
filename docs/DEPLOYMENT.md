@@ -31,9 +31,11 @@ Each visitor receives a fictional sales-manager workspace and a 45-minute maximu
 
 Vercel is connected to `rahat6713/nexus-crm`, with `main` as the production branch and the repository root as the build directory. Its production settings use the public proxy path, Render Socket.IO origin and public demo flag.
 
-Vercel automatically built and promoted commit `c16fad6` from GitHub `main` to the public production domain.
+Vercel automatically built and promoted GitHub `main` to the public production domain. The backend-only verification commit `70e83b2` also reached **Ready** on Vercel from Git.
 
-The Render dashboard shows `rahat6713/nexus-crm`, branch `main`, and Auto-Deploy set to **On Commit**. The latest live Render deployment in the history checked before this documentation push was API-triggered. To verify automatic deployment, match the pushed commit SHA to a commit-triggered event in Render and confirm it reaches **Live**.
+Render reports `rahat6713/nexus-crm`, branch `main`, the repository root as its build directory, and Auto-Deploy set to **On Commit**. Its service API did not expose include or ignore path rules. A push that changed only a comment in `backend/src/app.js` (`70e83b2`) produced no Render deploy or skip event during verification. Render continued serving the API-triggered deployment of `89f67d8`, and its readiness endpoint returned HTTP 200 with `status: ready`.
+
+Render automatic deployment remains unverified. Check **Settings → Build & Deploy → Build Filters** for rules covering `backend/src/app.js`, then check the existing Render GitHub App's repository access and the service's Git credentials. If those settings already cover this repository and path, provide Render support with the service ID and commit SHA to trace receipt of the GitHub push event.
 
 ## Reproducing the public demo
 
