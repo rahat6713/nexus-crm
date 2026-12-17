@@ -4,19 +4,20 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { z } from 'zod'
 import { rateLimit } from 'express-rate-limit'
-import { User, Organization, Session } from '../models/index.js'
-import { authenticate } from '../middleware/auth.js'
+import { User, Session } from '../models/index.js'
+import { authenticate, sessionWorkspace } from '../middleware/auth.js'
 import { createDemoWorkspace } from '../services/publicDemo.js'
 import { env } from '../config/env.js'
 
 export const auth = Router()
 const hash = token => createHash('sha256').update(token).digest('hex')
 const expiresAt = () => new Date(Date.now() + 7 * 86400000)
-const viewUser = async user => ({
-  id: user.id, name: user.name, email: user.email, username: user.username, role: user.role,
-  ...(env.PUBLIC_DEMO === 'true' ? { demo: true } : {}),
-  organization: await Organization.findById(user.organizationId).select('name industry currency timezone')
-})
+function viewUser(user, { demoSlot, demoExpiresAt, ...organization }) {
+  return {
+    id: user.id, name: user.name, email: user.email, username: user.username, role: user.role,
+    ...(demoSlot != null ? { demo: true } : {}), organization
+  }
+}
 function tokens(user, sessionId) {
   const claims = { sub: user.id, sid: String(sessionId) }
   return {
@@ -50,27 +51,29 @@ auth.post('/demo', (req, res, next) => {
   if (req.get('origin') !== env.FRONTEND_URL) return res.status(403).json({ error: 'Open the public demo from its homepage' })
   next()
 }, demoIp, demoAdmission, async (_req, res) => {
-  const issued = await createDemoWorkspace(new Date(), async (user, until, dbSession) => {
+  const issued = await createDemoWorkspace(new Date(), async (user, org, dbSession) => {
+    const { _id, name, industry, currency, timezone, demoSlot, demoExpiresAt: until } = org
     const session = new Session({ userId: user.id, expiresAt: until })
     const pair = tokens(user, session.id)
     session.digest = hash(pair.refreshToken)
     await session.save({ session: dbSession })
-    return { user, pair, until }
+    return { profile: viewUser(user, { _id, name, industry, currency, timezone, demoSlot }), pair, until }
   })
-  return respond(res, issued.pair, await viewUser(issued.user), issued.until)
+  return respond(res, issued.pair, issued.profile, issued.until)
 })
 
 auth.post('/login', limit, async (req, res) => {
-  if (env.PUBLIC_DEMO === 'true') return res.status(403).json({ error: 'Use Explore Live Demo on this site' })
   const { identifier: account, password } = loginInput.parse(req.body)
   const filter = account.includes('@') ? { email: account } : { username: account }
   const user = await User.findOne({ ...filter, active: true }).select('+passwordHash')
   if (!user || !await bcrypt.compare(password, user.passwordHash)) return res.status(401).json({ error: 'Invalid sign-in details' })
+  const workspace = await sessionWorkspace(user)
+  if (!workspace || workspace.demoSlot != null) return res.status(401).json({ error: 'Invalid sign-in details' })
   const session = new Session({ userId: user.id, expiresAt: expiresAt() })
   const pair = tokens(user, session.id)
   session.digest = hash(pair.refreshToken)
   await session.save()
-  return respond(res, pair, await viewUser(user))
+  return respond(res, pair, viewUser(user, workspace))
 })
 auth.post('/refresh', limit, async (req, res) => {
   const token = req.get('cookie')?.match(/(?:^|;\s*)nexus-refresh=([^;]+)/)?.[1]
@@ -82,17 +85,15 @@ auth.post('/refresh', limit, async (req, res) => {
   }
   const user = await User.findOne({ _id: claims.sub, active: true })
   if (!user) return res.status(401).json({ error: 'Session expired' })
-  const demo = env.PUBLIC_DEMO === 'true'
-  const workspace = demo && await Organization.findOne({ _id: user.organizationId,
-    demoSlot: { $type: 'number' }, demoExpiresAt: { $gt: new Date() } }).select('demoExpiresAt')
-  if (demo && (!workspace || user.role !== 'sales-manager')) return res.status(401).json({ error: 'Session expired' })
-  const until = demo ? workspace.demoExpiresAt : expiresAt()
+  const workspace = await sessionWorkspace(user)
+  if (!workspace) return res.status(401).json({ error: 'Session expired' })
+  const until = workspace.demoExpiresAt ?? expiresAt()
   const pair = tokens(user, claims.sid)
   const result = await Session.updateOne({
     _id: claims.sid, userId: user.id, digest: hash(token), expiresAt: { $gt: new Date() }
   }, { digest: hash(pair.refreshToken), expiresAt: until })
   if (!result.modifiedCount) return res.status(401).json({ error: 'Session expired' })
-  return respond(res, pair, await viewUser(user), until)
+  return respond(res, pair, viewUser(user, workspace), until)
 })
 auth.post('/logout', authenticate, async (req, res) => {
   await Session.deleteOne({ _id: req.sessionId, userId: req.user.id })

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from '@jest/globals'
 import { randomBytes } from 'node:crypto'
+import bcrypt from 'bcryptjs'
 import mongoose from 'mongoose'
 import request from 'supertest'
 import { app } from '../src/app.js'
@@ -49,7 +50,7 @@ test('fails closed if public demo would point at private data or allow live prov
 verify('issues isolated demo sessions, keeps approvals and external routes guarded, and removes expired tenants', async () => {
   const api = '/api/v1'
   await request(app).post(api + '/auth/demo').set('Origin', 'https://other.example').send({}).expect(403)
-  await request(app).post(api + '/auth/login').send({ identifier: 'admin@example.test', password: 'fixture' }).expect(403)
+  await request(app).post(api + '/auth/login').send({ identifier: 'admin@example.test', password: 'fixture' }).expect(401)
   const signIn = () => request(app).post(api + '/auth/demo').set('Origin', origin).send({}).expect(200)
   const [first, second] = await Promise.all([signIn(), signIn()])
   const auth = (result, method, url) => request(app)[method](api + url).set('Authorization', 'Bearer ' + result.body.data.accessToken)
@@ -70,11 +71,41 @@ verify('issues isolated demo sessions, keeps approvals and external routes guard
     .expect(({ body }) => expect(body.data.analysis.type).toBe('counteroffer'))
   await auth(second, 'get', '/inbox/messages/' + canNegotiate.id + '/negotiation').expect(404)
   const refresh = first.headers['set-cookie'][0].split(';')[0]
-  await request(app).post(api + '/auth/refresh').set('Cookie', refresh).expect(200)
+  const refreshed = await request(app).post(api + '/auth/refresh').set('Cookie', refresh).expect(200)
+  expect(refreshed.body.data.user.demo).toBe(true)
   await models.Organization.updateOne({ _id: orgA }, { demoExpiresAt: new Date(Date.now() - 180_000) })
   await auth(first, 'get', '/dashboard').expect(401)
+  const rotated = refreshed.headers['set-cookie'][0].split(';')[0]
+  await request(app).post(api + '/auth/refresh').set('Cookie', rotated).expect(401)
   await cleanExpiredDemos()
   expect(await models.Lead.countDocuments({ organizationId: orgA })).toBe(0)
   expect(await models.User.countDocuments({ organizationId: orgA })).toBe(0)
   await auth(second, 'get', '/dashboard').expect(200)
+})
+
+verify('signs registered users into their persistent workspace while the demo is enabled', async () => {
+  const username = 'fixture-' + randomBytes(6).toString('hex')
+  const password = randomBytes(24).toString('hex')
+  const workspace = await models.Organization.create({ slug: username, name: 'Persistent fixture', industry: 'real-estate' })
+  const user = await models.User.create({ organizationId: workspace.id, email: username + '@example.test',
+    username, role: 'organization-admin', passwordHash: await bcrypt.hash(password, 4) })
+  try {
+    const login = '/api/v1/auth/login'
+    await request(app).post(login).send({ identifier: username, password: 'incorrect' }).expect(401)
+    const browser = request.agent(app)
+    const signedIn = await browser.post(login).send({ identifier: username.toUpperCase(), password }).expect(200)
+    const check = async response => {
+      const { user: profile, accessToken } = response.body.data
+      expect(profile.organization._id).toBe(workspace.id)
+      expect(profile.demo).toBeUndefined()
+      expect(profile.role).toBe('organization-admin')
+      await request(app).get('/api/v1/dashboard').set('Authorization', 'Bearer ' + accessToken).expect(200)
+    }
+    await check(signedIn)
+    await check(await browser.post('/api/v1/auth/refresh').expect(200))
+  } finally {
+    await models.Session.deleteMany({ userId: user.id })
+    await models.User.deleteOne({ _id: user.id })
+    await models.Organization.deleteOne({ _id: workspace.id })
+  }
 })

@@ -134,7 +134,7 @@ export async function createDemoWorkspace(now, issueSession) {
         const [user] = await User.create([{ organizationId: org._id, name: 'Demo manager', email: org.slug + '@nexus-demo.example',
           role: 'sales-manager' }], { session })
         await seed(org._id, user._id, session, now)
-        return issueSession(user, demoExpiresAt, session)
+        return issueSession(user, org, session)
       })
     } catch (error) {
       if (error.code !== 11000 || !error.keyPattern?.demoSlot) throw error
