@@ -33,18 +33,22 @@ app.use((req, res, next) => {
   res.set('x-request-id', req.requestId)
   next()
 })
+app.get(['/health', '/health/live'], (_req, res) => res.json({ status: 'ok' }))
+const isReady = () => app.locals.initialized !== false && mongoose.connection.readyState === 1
+app.get(['/health/ready', '/api/v1/health/ready'], (_req, res) => {
+  const ready = isReady()
+  res.set('Cache-Control', 'no-store').status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable' })
+})
+app.use((req, res, next) => {
+  if (app.locals.initialized === undefined || isReady()) return next()
+  res.set('Retry-After', '2').status(503).json({ error: 'The CRM API is starting or reconnecting. Try again shortly.' })
+})
 app.use(['/webhooks', '/api/integrations', '/api/v1/integrations'], (_req, res, next) => {
   if (env.PUBLIC_DEMO === 'true') return res.status(404).json({ error: 'Integrations are disabled in the public demo' })
   next()
 })
 app.use('/webhooks', webhooks)
 app.use(express.json({ limit: '64kb' }))
-app.get(['/health', '/health/live'], (_req, res) => res.json({ status: 'ok' }))
-// Render uses this endpoint to check whether MongoDB is ready.
-app.get('/health/ready', (_req, res) => {
-  const ready = mongoose.connection.readyState === 1
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable' })
-})
 app.use('/api/v1', rateLimit({ windowMs: 60_000, limit: env.NODE_ENV === 'test' ? 1000 : 300, message: { error: 'Too many requests' } }))
 app.use('/api/integrations/gmail', (req, res, next) => {
   if (req.path === '/callback') return gmailOAuth(req, res, next)

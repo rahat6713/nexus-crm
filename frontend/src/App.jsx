@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useEffect, useState } from 'react'
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { Activity, Bell, Boxes, Search, ChartNoAxesCombined, LogOut, Menu, Moon, Sun } from 'lucide-react'
-import { api, errorMessage, refreshSession, setToken } from './api'
+import { api, errorMessage, refreshSession, waitForApi, setToken } from './api'
 import { Dashboard, Records } from './pages'
 import Pipeline from './Pipeline.jsx'
 import Appointments from './Appointments.jsx'
@@ -69,13 +69,31 @@ export default function App() {
   const [user, setUser] = useState()
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(min-width: 761px)').matches)
   const [dark, setDark] = useState(() => localStorage.getItem('nexus-theme') === 'dark')
+  const [startupError, setStartupError] = useState(false)
+  const [startupAttempt, setStartupAttempt] = useState(0)
   const [logoutError, setLogoutError] = useState('')
   useEffect(() => {
-    refreshSession().then(setUser, () => setUser(null))
+    const controller = new AbortController()
+    async function restore() {
+      try {
+        await waitForApi(controller.signal)
+        if (controller.signal.aborted) return
+        const restored = await refreshSession()
+        if (!controller.signal.aborted) setUser(restored)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        if (error.response?.status === 401) setUser(null)
+        else setStartupError(true)
+      }
+    }
+    void restore()
     const expired = () => { setToken(); setUser(null) }
     window.addEventListener('nexus-session-expired', expired)
-    return () => window.removeEventListener('nexus-session-expired', expired)
-  }, [])
+    return () => {
+      controller.abort()
+      window.removeEventListener('nexus-session-expired', expired)
+    }
+  }, [startupAttempt])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     localStorage.setItem('nexus-theme', dark ? 'dark' : 'light')
@@ -89,7 +107,12 @@ export default function App() {
     setToken()
     setUser(null)
   }
-  if (user === undefined) return <main className="center">Loading Nexus CRM…</main>
+  if (user === undefined) return <main className="center">
+    {startupError ? <div>
+      <p role="alert">The CRM API is unavailable. Try connecting again.</p>
+      <button onClick={() => { setStartupError(false); setStartupAttempt(value => value + 1) }}>Retry connection</button>
+    </div> : <p role="status">Connecting to Nexus CRM…</p>}
+  </main>
   if (!user) return <Login onLogin={setUser} />
   const canSell = sales.includes(user.role)
   const canConfigure = ['organization-admin', 'sales-manager'].includes(user.role)

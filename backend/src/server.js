@@ -11,8 +11,11 @@ import { cleanExpiredDemos } from './services/publicDemo.js'
 import { env, validateEnv } from './config/env.js'
 import { Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket } from './models/index.js'
 
+let server
 try {
   validateEnv()
+  app.locals.initialized = false
+  server = app.listen(Number(env.PORT || 5000), '0.0.0.0', () => console.log('Nexus CRM API is listening'))
   await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000, ...(env.PUBLIC_DEMO === 'true' ? { maxPoolSize: 12 } : {}) })
   await Promise.all([Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket].map(model => model.init()))
   const notificationIndexes = await Notification.collection.indexes()
@@ -35,11 +38,11 @@ try {
       .finally(() => { maintenance = undefined })
   }
   const timer = setInterval(runScheduledMaintenance, 60_000)
-  runScheduledMaintenance()
   timer.unref()
-  const server = app.listen(Number(env.PORT || 5000), '0.0.0.0', () => console.log('Nexus CRM API is listening'))
   const stopSockets = attachInboxSocket(server)
   const stopGmail = env.PUBLIC_DEMO === 'true' ? () => Promise.resolve() : startGmailAutomatic()
+  app.locals.initialized = true
+  runScheduledMaintenance()
   for (const signal of ['SIGTERM', 'SIGINT']) {
     process.once(signal, () => {
       clearInterval(timer)
@@ -52,6 +55,7 @@ try {
     })
   }
 } catch (error) {
+  server?.close()
   console.error('API startup failed:', error.name === 'MongooseServerSelectionError' ? 'MongoDB unavailable at configured address' : error.name)
   await mongoose.disconnect()
   process.exitCode = 1
