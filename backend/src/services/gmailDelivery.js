@@ -3,7 +3,7 @@ import { env } from '../config/env.js'
 import { Message, SupportTicket } from '../models/index.js'
 import { findRewrittenSentMessage, findSentGmailMessage, readGmailSentMetadata, sendGmail } from '../providers/gmail.js'
 import { ProviderError } from '../providers/http.js'
-import { gmailForTenant, gmailLiveEnabled } from './gmailConnection.js'
+import { gmailForTenant, gmailLiveEnabled, privateGmailOrganization } from './gmailConnection.js'
 import { recordQuotationSent } from './quotationDocument.js'
 import { gmailIdentity, gmailProviderRows } from './gmailIdentity.js'
 import { notifyInbox } from './inboxEvents.js'
@@ -174,8 +174,10 @@ async function advanceQuotationFromDelivery(tenant, message) {
 }
 
 export async function reconcileOutgoingGmail(now = new Date()) {
-  if (!gmailLiveEnabled()) return
-  const metadataPending = await Message.find({ channel: 'Email', direction: 'Outbound', deliveryStatus: 'Accepted',
+  const privateOrganization = env.PUBLIC_DEMO === 'true' ? await privateGmailOrganization() : null
+  if (env.PUBLIC_DEMO === 'true' ? !privateOrganization : !gmailLiveEnabled()) return
+  const scope = privateOrganization ? { organizationId: privateOrganization._id } : {}
+  const metadataPending = await Message.find({ ...scope, channel: 'Email', direction: 'Outbound', deliveryStatus: 'Accepted',
     providerId: { $type: 'string' }, gmailMessageId: null, gmailMetadataNextAt: { $lte: now }, gmailDuplicateOf: null
   }).sort('gmailMetadataNextAt').limit(5)
   for (const row of metadataPending) {
@@ -192,7 +194,7 @@ export async function reconcileOutgoingGmail(now = new Date()) {
       console.warn('Gmail Message-ID lookup deferred', error.providerStatus || error.providerFailure || error.status || 'unknown')
     }
   }
-  const accepted = await Message.find({ quotationId: { $type: 'objectId' }, quotationStageCheckedAt: null, gmailNegotiationReply: { $ne: true },
+  const accepted = await Message.find({ ...scope, quotationId: { $type: 'objectId' }, quotationStageCheckedAt: null, gmailNegotiationReply: { $ne: true },
     providerId: { $type: 'string' }, deliveryStatus: { $in: ['Accepted', 'Delivered'] } }).limit(20)
   for (const row of accepted) {
     const tenant = { organizationId: row.organizationId }
@@ -200,7 +202,7 @@ export async function reconcileOutgoingGmail(now = new Date()) {
     notifyInbox(tenant)
   }
   const stale = new Date(now.getTime() - gmailVerificationDelay)
-  const rows = await Message.find({ channel: 'Email', direction: 'Outbound', providerMailbox: { $type: 'string' },
+  const rows = await Message.find({ ...scope, channel: 'Email', direction: 'Outbound', providerMailbox: { $type: 'string' },
     outboundHeader: { $type: 'string' }, $or: [
       { deliveryStatus: 'Unknown', gmailNextCheckAt: { $lte: now } },
       { deliveryStatus: 'Unknown', gmailNextCheckAt: { $exists: false }, updatedAt: { $lte: stale } },

@@ -1,6 +1,6 @@
 import { env } from '../config/env.js'
 import { GmailConnection, GmailMailboxSync, Organization } from '../models/index.js'
-import { gmailLiveEnabled } from './gmailConnection.js'
+import { gmailLiveEnabled, gmailAvailableForTenant, privateGmailOrganization } from './gmailConnection.js'
 import { createGmailSyncContext, gmailSyncLabel, syncGmailThreads } from './gmailSync.js'
 import { withGmailLease } from './gmailSyncLease.js'
 import { notifyInbox } from './inboxEvents.js'
@@ -17,7 +17,7 @@ const safeError = error => {
   if (error.providerFailure) return `${operation} request failed (${error.providerFailure})`
   return error.status && error.message ? error.message : 'Gmail synchronization could not complete'
 }
-const configuredTopic = () => /^projects\/[^/]+\/topics\/[^/]+$/.test(env.GOOGLE_PUBSUB_TOPIC || '')
+const configuredTopic = () => env.PUBLIC_DEMO !== 'true' && /^projects\/[^/]+\/topics\/[^/]+$/.test(env.GOOGLE_PUBSUB_TOPIC || '')
 const configuredPull = () => configuredTopic() && /^projects\/[^/]+\/subscriptions\/[^/]+$/.test(env.GOOGLE_PUBSUB_SUBSCRIPTION || '')
 
 export async function queueGmailSync(tenant, mailbox) {
@@ -27,7 +27,7 @@ export async function queueGmailSync(tenant, mailbox) {
 }
 
 export async function gmailAutomaticStatus(tenant, mailbox) {
-  if (!mailbox || !gmailLiveEnabled()) return { status: 'Inactive' }
+  if (!mailbox || !await gmailAvailableForTenant(tenant)) return { status: 'Inactive' }
   const record = await GmailMailboxSync.findOne({ ...tenant, mailbox: mailbox.trim().toLowerCase() })
     .select('lastSuccess lastAttempt error watchExpiresAt watchError watchTopic leaseUntil historyId historyPage recoveryStartedAt syncFailed nextAttemptAt recentScanAt recentScanError').lean()
   return {
@@ -261,9 +261,11 @@ async function pullGmailNotifications() {
 }
 
 async function activeMailboxes() {
-  const connections = await GmailConnection.find({ email: { $type: 'string' }, disabled: false, reauthorizationRequired: false })
+  const privateOrganization = env.PUBLIC_DEMO === 'true' ? await privateGmailOrganization() : null
+  if (env.PUBLIC_DEMO === 'true' && !privateOrganization) return []
+  const connections = await GmailConnection.find({ ...(privateOrganization ? { organizationId: privateOrganization._id } : {}), email: { $type: 'string' }, disabled: false, reauthorizationRequired: false })
     .select('organizationId email').lean()
-  if (env.INTEGRATION_ORG_SLUG && env.GOOGLE_REFRESH_TOKEN && env.GOOGLE_MAILBOX_ADDRESS) {
+  if (env.PUBLIC_DEMO !== 'true' && env.INTEGRATION_ORG_SLUG && env.GOOGLE_REFRESH_TOKEN && env.GOOGLE_MAILBOX_ADDRESS) {
     const org = await Organization.findOne({ slug: env.INTEGRATION_ORG_SLUG }).select('_id').lean()
     if (org && !await GmailConnection.exists({
       organizationId: org._id, $or: [{ email: { $type: 'string' } }, { disabled: true }]
@@ -276,7 +278,7 @@ export function startGmailAutomatic() {
   let scan
   let pull
   function poll() {
-    if (!gmailLiveEnabled()) return
+    if (!gmailLiveEnabled() && !(env.PUBLIC_DEMO === 'true' && env.PRIVATE_GMAIL_ORG_SLUG)) return
     scan ??= activeMailboxes().then(async connections => {
       for (let index = 0; index < connections.length; index += 4) {
         const batch = connections.slice(index, index + 4)
@@ -285,7 +287,7 @@ export function startGmailAutomatic() {
         )))
       }
     }).catch(() => console.error('Gmail background scan could not run')).finally(() => { scan = undefined })
-    pull ??= pullGmailNotifications().finally(() => { pull = undefined })
+    if (env.PUBLIC_DEMO !== 'true') pull ??= pullGmailNotifications().finally(() => { pull = undefined })
   }
   const timer = setInterval(poll, 5000)
   timer.unref()

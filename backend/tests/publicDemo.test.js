@@ -109,3 +109,39 @@ verify('signs registered users into their persistent workspace while the demo is
     await models.Organization.deleteOne({ _id: workspace.id })
   }
 })
+
+verify('allows Gmail OAuth only for the opted-in persistent tenant while keeping demo providers mock', async () => {
+  const workspace = await models.Organization.create({ slug: 'private-gmail-fixture', name: 'Private Gmail fixture', industry: 'real-estate' })
+  const password = randomBytes(24).toString('hex')
+  const user = await models.User.create({ organizationId: workspace.id, email: 'private-gmail-fixture@example.test',
+    role: 'organization-admin', passwordHash: await bcrypt.hash(password, 4) })
+  const config = { PRIVATE_GMAIL_ORG_SLUG: workspace.slug, GOOGLE_CLIENT_ID: 'fixture-client',
+    GOOGLE_CLIENT_SECRET: 'fixture-client-secret', ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+    GOOGLE_REDIRECT_URI: origin + '/api/integrations/gmail/callback' }
+  const previous = Object.fromEntries(Object.keys(config).map(key => [key, env[key]]))
+  Object.assign(env, config)
+  try {
+    const login = await request(app).post('/api/v1/auth/login').send({ email: user.email, password }).expect(200)
+    const demo = await request(app).post('/api/v1/auth/demo').set('Origin', origin).send({}).expect(200)
+    const token = result => 'Bearer ' + result.body.data.accessToken
+    const status = '/api/v1/integrations/gmail/status'
+    const allowed = await request(app).get(status).set('Authorization', token(login)).expect(200)
+    expect(allowed.body.data.canConnect).toBe(true)
+    const connect = await request(app).post('/api/v1/integrations/gmail/connect').set('Authorization', token(login)).expect(200)
+    expect(new URL(connect.body.data.authorizationUrl).searchParams.get('redirect_uri')).toBe(config.GOOGLE_REDIRECT_URI)
+    await request(app).get(status).set('Authorization', token(demo)).expect(403)
+    await request(app).get('/api/v1/inbox/gmail/review').set('Authorization', token(demo)).expect(404)
+    const providers = await request(app).get('/api/v1/inbox/providers').set('Authorization', token(demo)).expect(200)
+    expect(providers.body.data.channels.every(channel => channel.mode === 'mock' && !channel.live)).toBe(true)
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete env[key]
+      else env[key] = value
+    }
+    await models.GmailOAuthState.deleteMany({ organizationId: workspace.id })
+    await models.GmailConnection.deleteMany({ organizationId: workspace.id })
+    await models.Session.deleteMany({ userId: user.id })
+    await models.User.deleteOne({ _id: user.id })
+    await models.Organization.deleteOne({ _id: workspace.id })
+  }
+})

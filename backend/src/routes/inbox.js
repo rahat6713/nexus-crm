@@ -26,7 +26,7 @@ import { gmailSettings, importOlderGmailPage, syncRelevantGmail } from '../servi
 import { listConversations, conversationDetails, markConversationRead } from '../services/inboxConversations.js'
 import { archiveGmailConversations, previewGmailCleanup } from '../services/gmailCleanup.js'
 import { includesTerm } from '../services/gmailPolicy.js'
-import { gmailForTenant, gmailConnectionStatus } from '../services/gmailConnection.js'
+import { gmailForTenant, gmailConnectionStatus, gmailAvailableForTenant } from '../services/gmailConnection.js'
 
 const upload = attachmentUpload('attachment', 8)
 const mailboxAddress = settings => settings.GOOGLE_MAILBOX_ADDRESS?.trim().toLowerCase()
@@ -71,7 +71,7 @@ inbox.get('/providers', async (req, res) => {
   res.json({ data: {
     ...(['connected', 'environment'].includes(gmail.status) ? { automaticGmail: await gmailAutomaticStatus(req.tenant, gmail.email) } : {}),
     simulationEnabled: env.DEMO_MODE === 'true' && (env.NODE_ENV !== 'production' || env.PUBLIC_DEMO === 'true'),
-    channels: Object.keys(channelModes).map(channel => ({ channel, mode: modeFor(channel), live: channel === 'Email' ? ['connected', 'environment'].includes(gmail.status) : allowed && modeFor(channel) === channelModes[channel][1] && providerSettings[channel].every(key => Boolean(env[key]?.trim())) }))
+    channels: Object.keys(channelModes).map(channel => ({ channel, mode: channel === 'Email' && ['connected', 'environment'].includes(gmail.status) ? 'gmail' : modeFor(channel), live: channel === 'Email' ? ['connected', 'environment'].includes(gmail.status) : allowed && modeFor(channel) === channelModes[channel][1] && providerSettings[channel].every(key => Boolean(env[key]?.trim())) }))
   } })
 })
 inbox.post('/gmail/sync', authorize(...managers), async (req, res) => {
@@ -492,13 +492,15 @@ inbox.patch('/messages/:id/gmail-delivery', upload, async (req, res) => {
 
 inbox.post('/reply', upload, async (req, res) => {
   const { leadId, channel, body, eventId, threadId, subject, replyMessageId } = fields.extend({ body: z.string().trim().min(1).max(6000), leadId: id, replyMessageId: id.optional(), threadId: z.string().min(1).max(200).optional(), subject: z.string().trim().min(1).max(100).optional() }).parse(req.body)
+  const mode = channel === 'Email' && env.PUBLIC_DEMO === 'true' && await gmailAvailableForTenant(req.tenant)
+    ? 'gmail' : modeFor(channel)
   if (replyMessageId && (channel !== 'Email' || !threadId || subject)) return res.status(400).json({ error: 'A Gmail reply requires its original thread' })
-  if (subject && (channel !== 'Email' || modeFor(channel) !== 'gmail' || threadId)) return res.status(400).json({ error: 'Compose requires live Gmail and no existing thread' })
+  if (subject && (channel !== 'Email' || mode !== 'gmail' || threadId)) return res.status(400).json({ error: 'Compose requires live Gmail and no existing thread' })
   const lead = await Lead.findOne({ ...leadScope(req), _id: leadId })
   if (!lead) return res.status(404).json({ error: 'Lead not found' })
   if (!(channel === 'Email' ? lead.email : lead.phone)) return res.status(409).json({ error: 'The lead has no address for this channel' })
   const attachment = req.file
-  if (attachment && (channel !== 'Email' || modeFor(channel) !== 'gmail')) {
+  if (attachment && (channel !== 'Email' || mode !== 'gmail')) {
     return res.status(400).json({ error: 'Attachments require a live Gmail reply' })
   }
   const attachmentDigest = digestAttachment(attachment)
@@ -512,7 +514,7 @@ inbox.post('/reply', upload, async (req, res) => {
     delete data.attachmentDigest
     return res.json({ data })
   }
-  if (modeFor(channel) === 'mock') {
+  if (mode === 'mock') {
     const data = await saveMessage(req.tenant, {
       eventId: key, channel, body, leadId: lead._id, direction: 'Outbound', simulated: true, deliveryStatus: 'Simulated'
     })

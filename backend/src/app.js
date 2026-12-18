@@ -22,6 +22,7 @@ import { gmailOAuth } from './routes/gmailOAuth.js'
 import { authenticate } from './middleware/auth.js'
 import { auth } from './routes/auth.js'
 import { leadDetails } from './routes/leadDetails.js'
+import { gmailAvailableForTenant } from './services/gmailConnection.js'
 import { crm } from './routes/crm.js'
 
 export const app = express()
@@ -43,8 +44,12 @@ app.use((req, res, next) => {
   if (app.locals.initialized === undefined || isReady()) return next()
   res.set('Retry-After', '2').status(503).json({ error: 'The CRM API is starting or reconnecting. Try again shortly.' })
 })
-app.use(['/webhooks', '/api/integrations', '/api/v1/integrations'], (_req, res, next) => {
-  if (env.PUBLIC_DEMO === 'true') return res.status(404).json({ error: 'Integrations are disabled in the public demo' })
+app.use(['/webhooks', '/api/integrations', '/api/v1/integrations'], (req, res, next) => {
+  if (env.PUBLIC_DEMO === 'true') {
+    const path = req.originalUrl.split('?')[0]
+    const oauthPath = path === '/api/integrations/gmail/callback' || /^\/api\/v1\/integrations\/gmail\/(status|connect|connection)$/.test(path)
+    if (!env.PRIVATE_GMAIL_ORG_SLUG || !oauthPath) return res.status(404).json({ error: 'Integrations are disabled in the public demo' })
+  }
   next()
 })
 app.use('/webhooks', webhooks)
@@ -60,11 +65,18 @@ const demoWrites = rateLimit({ windowMs: 60 * 60_000, limit: 100,
   keyGenerator: req => String(req.user.organizationId), message: { error: 'This demo workspace has reached its write limit' } })
 const demoFiles = rateLimit({ windowMs: 60 * 60_000, limit: 6,
   keyGenerator: req => String(req.user.organizationId), message: { error: 'This demo workspace has reached its upload limit' } })
-app.use('/api/v1', (req, res, next) => {
+app.use('/api/v1', async (req, res, next) => {
   if (env.PUBLIC_DEMO !== 'true') return next()
   res.set('Cache-Control', 'private, no-store')
   if (req.path.startsWith('/inbox/gmail/') || req.path.includes('/gmail-delivery')) {
-    return res.status(404).json({ error: 'Gmail is disabled in the public demo' })
+    if (!env.PRIVATE_GMAIL_ORG_SLUG) return res.status(404).json({ error: 'Gmail is disabled in the public demo' })
+    return authenticate(req, res, async () => {
+      try {
+        if (!await gmailAvailableForTenant(req.tenant)) return res.status(404).json({ error: 'Gmail is unavailable for this workspace' })
+        if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
+        return demoWrites(req, res, () => req.is('multipart/form-data') ? demoFiles(req, res, next) : next())
+      } catch (error) { next(error) }
+    })
   }
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
   return authenticate(req, res, () => demoWrites(req, res, () => {

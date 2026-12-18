@@ -6,7 +6,7 @@ import { GmailConnection, GmailMailboxSync, GmailOAuthState, Organization, Sessi
 import { authenticate, authorize } from '../middleware/auth.js'
 import { gmailCallbackPath, gmailScopes, googleMailbox, googleToken, oauthRedirect } from '../providers/googleOAuth.js'
 import { ProviderError } from '../providers/http.js'
-import { canConnectGmail, gmailConnectionStatus, tokenContext } from '../services/gmailConnection.js'
+import { canConnectGmail, gmailAvailableForTenant, gmailConnectionStatus, tokenContext } from '../services/gmailConnection.js'
 import { gmailAutomaticStatus, queueGmailSync } from '../services/gmailAutomatic.js'
 import { digest, seal, unseal } from '../services/gmailCrypto.js'
 
@@ -15,7 +15,12 @@ const callback = '/callback'
 const flowLifetime = 10 * 60_000
 const cookieName = 'nexus-gmail-oauth'
 const opaque = /^[A-Za-z0-9_-]{43}$/
-const admin = [authenticate, authorize('organization-admin')]
+const admin = [authenticate, authorize('organization-admin'), async (req, res, next) => {
+  if (env.PUBLIC_DEMO === 'true' && !await gmailAvailableForTenant(req.tenant)) {
+    return res.status(404).json({ error: 'Gmail is unavailable for this workspace' })
+  }
+  next()
+}]
 const cookieOptions = {
   httpOnly: true, sameSite: 'lax', path: gmailCallbackPath,
   get secure() { return env.GOOGLE_REDIRECT_URI?.startsWith('https:') || env.NODE_ENV === 'production' }
@@ -72,6 +77,7 @@ gmailOAuth.get(callback, async (req, res) => {
   if (!flow) return res.redirect(303, settingsUrl('invalid_state'))
   res.clearCookie(cookieName, cookieOptions)
   const tenant = { organizationId: flow.organizationId }
+  if (env.PUBLIC_DEMO === 'true' && !await gmailAvailableForTenant(tenant)) return res.redirect(303, settingsUrl('invalid_state'))
   const filter = { ...tenant, pendingState: stateHash }
   const [session, administrator, previous] = await Promise.all([
     Session.exists({ _id: flow.sessionId, userId: flow.userId, expiresAt: { $gt: new Date() } }),

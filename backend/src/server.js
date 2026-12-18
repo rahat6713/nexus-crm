@@ -27,7 +27,7 @@ try {
   function runScheduledMaintenance() {
     const demo = env.PUBLIC_DEMO === 'true'
     maintenance ??= Promise.allSettled([releaseExpiredReservations(), buildAppointmentNotifications(),
-      demo ? cleanExpiredDemos() : sendAppointmentEmails(), demo ? Promise.resolve() : reconcileOutgoingGmail(), runSupportSla()])
+      demo ? cleanExpiredDemos() : sendAppointmentEmails(), demo && !env.PRIVATE_GMAIL_ORG_SLUG ? Promise.resolve() : reconcileOutgoingGmail(), runSupportSla()])
       .then(results => {
         if (results[0].status === 'rejected') console.error('Expired reservation cleanup failed')
         if (results[1].status === 'rejected') console.error('Appointment notifications scan failed')
@@ -40,7 +40,7 @@ try {
   const timer = setInterval(runScheduledMaintenance, 60_000)
   timer.unref()
   const stopSockets = attachInboxSocket(server)
-  const stopGmail = env.PUBLIC_DEMO === 'true' ? () => Promise.resolve() : startGmailAutomatic()
+  const stopGmail = env.PUBLIC_DEMO === 'true' && !env.PRIVATE_GMAIL_ORG_SLUG ? () => Promise.resolve() : startGmailAutomatic()
   app.locals.initialized = true
   runScheduledMaintenance()
   for (const signal of ['SIGTERM', 'SIGINT']) {
