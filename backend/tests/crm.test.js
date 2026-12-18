@@ -19,7 +19,7 @@ import { seal } from '../src/services/gmailCrypto.js'
 import { gmailForTenant, tokenContext } from '../src/services/gmailConnection.js'
 import { notifyInbox } from '../src/services/inboxEvents.js'
 import { attachInboxSocket } from '../src/services/inboxSocket.js'
-import { Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Lead, Message, Notification, Organization, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket, User } from '../src/models/index.js'
+import { Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Lead, Message, Notification, Organization, Product, Quotation, ReservationWorkflow, Session, StoredEmailAttachment, SupportFile, SupportMail, SupportTicket, User } from '../src/models/index.js'
 
 jest.setTimeout(45_000)
 
@@ -40,7 +40,7 @@ run('CRM against the dedicated test database', () => {
     env.JWT_REFRESH_SECRET = randomBytes(32).toString('hex')
     await mongoose.connect(uri.href, { serverSelectionTimeoutMS: 10000, bufferCommands: false })
     connected = true
-    await Promise.all([Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket].map(model => model.init()))
+    await Promise.all([Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, StoredEmailAttachment, SupportFile, SupportMail, SupportTicket].map(model => model.init()))
     const passwordHash = await bcrypt.hash(password, 4)
     for (const industry of ['real-estate', 'automotive']) {
       const org = await Organization.create({ slug: `${prefix}-${industry}`, name: industry, industry })
@@ -60,7 +60,7 @@ run('CRM against the dedicated test database', () => {
     try {
       const scope = { organizationId: { $in: organizations } }
       await Promise.all([
-        DocumentationFile.deleteMany(scope), GmailMailboxSync.deleteMany(scope), InboxRevision.deleteMany(scope), GmailReview.deleteMany(scope), GmailSyncSettings.deleteMany(scope), GmailConnection.deleteMany(scope), GmailOAuthState.deleteMany(scope), AutomationSettings.deleteMany(scope), SupportTicket.deleteMany(scope), SupportFile.deleteMany(scope), SupportMail.deleteMany(scope), Message.deleteMany(scope), Notification.deleteMany(scope), Quotation.deleteMany(scope), ReservationWorkflow.deleteMany(scope), Appointment.deleteMany(scope), Lead.deleteMany(scope), Product.deleteMany(scope), User.deleteMany(scope),
+        DocumentationFile.deleteMany(scope), GmailMailboxSync.deleteMany(scope), InboxRevision.deleteMany(scope), GmailReview.deleteMany(scope), GmailSyncSettings.deleteMany(scope), GmailConnection.deleteMany(scope), GmailOAuthState.deleteMany(scope), AutomationSettings.deleteMany(scope), SupportTicket.deleteMany(scope), SupportFile.deleteMany(scope), SupportMail.deleteMany(scope), StoredEmailAttachment.deleteMany(scope), Message.deleteMany(scope), Notification.deleteMany(scope), Quotation.deleteMany(scope), ReservationWorkflow.deleteMany(scope), Appointment.deleteMany(scope), Lead.deleteMany(scope), Product.deleteMany(scope), User.deleteMany(scope),
         Session.deleteMany({ userId: { $in: users } }), Organization.deleteMany({ _id: { $in: organizations } })
       ])
     } finally {
@@ -2543,6 +2543,36 @@ run('CRM against the dedicated test database', () => {
     const access = 'Bearer ' + refresh.body.data.accessToken
     await client.post('/api/v1/auth/logout').set('Authorization', access).expect(204)
     await client.get('/api/v1/products').set('Authorization', access).expect(401)
+  })
+
+  test('serves validated stored email attachments only for the authorized parent and tenant', async () => {
+    const tenant = { organizationId: organizations[0] }
+    const lead = await Lead.create({ ...tenant, name: 'Attachment customer fixture' })
+    const attachment = { key: '1', name: 'fixture.txt', size: 15 }
+    const message = await Message.create({ ...tenant, leadId: lead.id, channel: 'Email', direction: 'Inbound',
+      body: 'Fictional message', eventId: randomUUID(), simulated: true, attachments: [attachment] })
+    const ticket = await SupportTicket.create({ ...tenant, leadId: lead.id, subject: 'Fixture ticket', description: 'Fictional' })
+    const mail = await SupportMail.create({ ...tenant, ticketId: ticket.id, attachments: [attachment] })
+    const bytes = Buffer.from('Fictional file.')
+    const scope = { ...tenant, part: '1', name: attachment.name, mime: 'text/plain', bytes }
+    const archived = await StoredEmailAttachment.create({ ...scope, source: 'inbox', messageId: message.id })
+    await StoredEmailAttachment.create({ ...scope, source: 'support', messageId: mail.id })
+    const inboxPath = '/api/v1/inbox/messages/' + message.id + '/attachments/1'
+    const supportPath = '/api/v1/support/' + ticket.id + '/incoming/' + mail.id + '/attachments/1'
+    const get = (path, token) => {
+      const result = request(app).get(path)
+      return token ? result.set('Authorization', 'Bearer ' + token) : result
+    }
+    for (const path of [inboxPath, supportPath]) {
+      await get(path).expect(401)
+      await get(path, tokens[1]).expect(404)
+      const result = await get(path, tokens[0]).expect(200).expect('Cache-Control', 'private, no-store')
+      expect(result.body).toEqual(bytes)
+    }
+    await StoredEmailAttachment.updateOne({ ...tenant, _id: archived.id }, { bytes: Buffer.from('<script>fixture</script>') })
+    await get(inboxPath, tokens[0]).expect(415)
+    await StoredEmailAttachment.deleteOne({ ...tenant, _id: archived.id })
+    await get(inboxPath, tokens[0]).expect(404)
   })
 
 })

@@ -286,6 +286,18 @@ messages.index({ organizationId: 1, channel: 1, providerId: 1 })
 messages.index({ organizationId: 1, channel: 1, providerMailbox: 1, threadId: 1 })
 export const Message = mongoose.model('Message', messages)
 
+const storedEmailAttachments = schema({
+  organizationId: tenant,
+  messageId: { type: objectId, required: true },
+  source: { type: String, enum: ['inbox', 'support'], required: true },
+  part: { type: String, required: true },
+  name: String,
+  mime: String,
+  bytes: { type: Buffer, required: true, select: false }
+})
+storedEmailAttachments.index({ organizationId: 1, source: 1, messageId: 1, part: 1 }, { unique: true })
+export const StoredEmailAttachment = mongoose.model('StoredEmailAttachment', storedEmailAttachments)
+
 const notifications = schema({
   organizationId: tenant,
   employeeId: { type: objectId, required: true },

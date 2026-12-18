@@ -9,7 +9,7 @@ import { runSupportSla } from './services/supportWorkflow.js'
 import { buildAppointmentNotifications } from './services/reminders.js'
 import { cleanExpiredDemos } from './services/publicDemo.js'
 import { env, validateEnv } from './config/env.js'
-import { Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket } from './models/index.js'
+import { Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, StoredEmailAttachment, SupportFile, SupportMail, SupportTicket } from './models/index.js'
 
 let server
 try {
@@ -17,7 +17,7 @@ try {
   app.locals.initialized = false
   server = app.listen(Number(env.PORT || 5000), '0.0.0.0', () => console.log('Nexus CRM API is listening'))
   await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000, ...(env.PUBLIC_DEMO === 'true' ? { maxPoolSize: 12 } : {}) })
-  await Promise.all([Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, SupportFile, SupportMail, SupportTicket].map(model => model.init()))
+  await Promise.all([Appointment, AutomationSettings, DocumentationFile, GmailConnection, GmailMailboxSync, GmailOAuthState, GmailReview, GmailSyncSettings, InboxRevision, Organization, User, Lead, Message, Notification, Product, Quotation, ReservationWorkflow, Session, StoredEmailAttachment, SupportFile, SupportMail, SupportTicket].map(model => model.init()))
   const notificationIndexes = await Notification.collection.indexes()
   const oldNotificationIndex = 'organizationId_1_appointmentId_1_startsAt_1_kind_1'
   if (notificationIndexes.some(index => index.name === oldNotificationIndex)) {

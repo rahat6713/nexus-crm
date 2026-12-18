@@ -3,6 +3,7 @@ import multer from 'multer'
 import { safeAttachmentName } from '../../../shared/attachmentName.mjs'
 export { safeAttachmentName } from '../../../shared/attachmentName.mjs'
 import { ProviderError } from '../providers/http.js'
+import { StoredEmailAttachment } from '../models/index.js'
 
 export const emailAttachmentLimit = 5 * 1024 * 1024
 export const attachmentPartPattern = /^[\w.-]{1,100}$/
@@ -83,4 +84,9 @@ export function attachmentUpload(field, fields, allowed) {
 export function sendAttachment(res, file) {
   res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox' })
     .attachment(safeAttachmentName(file.name)).type('application/octet-stream').send(file.bytes)
+}
+
+export async function storedEmailAttachment(tenant, source, messageId, part) {
+  const record = await StoredEmailAttachment.findOne({ ...tenant, source, messageId, part }).select('+bytes')
+  return record ? validateAttachment(Buffer.from(record.bytes), record.name, record.mime) : null
 }

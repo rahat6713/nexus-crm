@@ -1,6 +1,6 @@
 import { supportMessage } from '../services/emailTemplates.js'
 import { emailActivity } from '../services/emailActivity.js'
-import { attachmentPartPattern, attachmentUpload, sendAttachment, validateAttachment } from '../services/emailAttachments.js'
+import { attachmentPartPattern, attachmentUpload, sendAttachment, storedEmailAttachment, validateAttachment } from '../services/emailAttachments.js'
 import { createHash } from 'node:crypto'
 import mongoose from 'mongoose'
 import { Router } from 'express'
@@ -284,8 +284,11 @@ support.get('/:id/incoming/:message/attachments/:part', async (req, res) => {
   const ticket = await ticketFor(req)
   if (!ticket) return missing(res)
   const part = z.string().regex(attachmentPartPattern).parse(req.params.part)
-  const row = await SupportMail.findOne({ ...req.tenant, ticketId: ticket._id, _id: objectId.parse(req.params.message), providerId: { $type: 'string' }, 'attachments.key': part })
+  const row = await SupportMail.findOne({ ...req.tenant, ticketId: ticket._id, _id: objectId.parse(req.params.message), 'attachments.key': part })
   if (!row) return res.status(404).json({ error: 'Attachment not found' })
+  const stored = await storedEmailAttachment(req.tenant, 'support', row._id, part)
+  if (stored) return sendAttachment(res, stored)
+  if (typeof row.providerId !== 'string') return res.status(404).json({ error: 'Attachment not found' })
   const gmail = await gmailForTenant(req.tenant)
   if (gmail.GOOGLE_MAILBOX_ADDRESS?.trim().toLowerCase() !== row.mailbox) return res.status(409).json({ error: 'Reconnect the original Gmail mailbox' })
   const file = await readGmailAttachment(gmail, row.providerId, part)

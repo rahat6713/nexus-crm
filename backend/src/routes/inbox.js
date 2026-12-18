@@ -1,5 +1,5 @@
 import { contextualInboxDraft } from '../services/emailTemplates.js'
-import { attachmentPartPattern, attachmentUpload, sendAttachment } from '../services/emailAttachments.js'
+import { attachmentPartPattern, attachmentUpload, sendAttachment, storedEmailAttachment } from '../services/emailAttachments.js'
 import { env } from '../config/env.js'
 import { aiEnabled as isAiEnabled, suggestAppointmentText } from '../providers/ai.js'
 import { geminiStructured } from '../providers/gemini.js'
@@ -212,10 +212,15 @@ inbox.get('/messages/:id/attachments/:part', async (req, res) => {
   const messageId = id.parse(req.params.id)
   const part = z.string().regex(attachmentPartPattern).parse(req.params.part)
   const message = await Message.findOne({
-    ...req.tenant, _id: messageId, channel: 'Email', simulated: false, inboxArchivedAt: null,
-    providerId: { $type: 'string' }, gmailDuplicateOf: null, 'attachments.key': part
-  }).select('leadId providerId providerMailbox')
+    ...req.tenant, _id: messageId, channel: 'Email', inboxArchivedAt: null,
+    gmailDuplicateOf: null, 'attachments.key': part
+  }).select('leadId providerId providerMailbox simulated')
   if (!message || !await Lead.exists({ ...leadScope(req), _id: message.leadId })) {
+    return res.status(404).json({ error: 'Attachment not found' })
+  }
+  const stored = await storedEmailAttachment(req.tenant, 'inbox', messageId, part)
+  if (stored) return sendAttachment(res, stored)
+  if (message.simulated !== false || typeof message.providerId !== 'string') {
     return res.status(404).json({ error: 'Attachment not found' })
   }
   const gmail = await gmailForTenant(req.tenant)
